@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1787076161259,
+      "tag": "0000_oval_ultragirl",
+      "breakpoints": true
+    }
+  ]
+}

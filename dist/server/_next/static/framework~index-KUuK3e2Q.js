@@ -1,0 +1,1 @@
+import{t as e}from"./rolldown-runtime-hePW80VL.js";import{r as t}from"./framework~index~page~app-route-handler-dispatch-Bs6swQze.js";var n=e((e=>{e.prerender=t().prerender}));export{n as t};
