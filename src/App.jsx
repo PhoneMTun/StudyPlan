@@ -20,13 +20,19 @@ function AppInner() {
   const [authPrompt, setAuthPrompt] = useState('');
   const [showPrint, setShowPrint] = useState(false);
   const [ready, setReady] = useState(false);
+  const [bootingBundle, setBootingBundle] = useState(false);
   const [loadError, setLoadError] = useState(null);
+  const MIN_BOOT_LOADER_MS = 3000;
 
   useEffect(() => {
     (async () => {
       try {
+        const startedAt = Date.now();
         await checkSession();
         await loadBundle();
+        const elapsed = Date.now() - startedAt;
+        const remaining = Math.max(0, MIN_BOOT_LOADER_MS - elapsed);
+        if (remaining) await new Promise((r) => setTimeout(r, remaining));
         setReady(true);
       } catch (err) {
         setLoadError(err.message || 'Failed to load study plan');
@@ -34,9 +40,27 @@ function AppInner() {
     })();
   }, [checkSession, loadBundle]);
 
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
   // Reload bundle after login/register
   useEffect(() => {
-    if (ready && user) loadBundle();
+    if (!ready || !user) return;
+    let cancelled = false;
+    (async () => {
+      setBootingBundle(true);
+      const startedAt = Date.now();
+      try {
+        await loadBundle();
+      } finally {
+        const elapsed = Date.now() - startedAt;
+        const remaining = Math.max(0, 3000 - elapsed);
+        await delay(remaining);
+        if (!cancelled) setBootingBundle(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   useEffect(() => {
@@ -111,8 +135,17 @@ function AppInner() {
     );
   }
 
-  if (!ready) {
-    return <div className="flex items-center justify-center h-screen text-text-dim">Loading…</div>;
+  if (!ready || bootingBundle) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 h-screen text-text-dim">
+        <div className="book-loader" aria-hidden="true">
+          <span className="book-loader-page" />
+          <span className="book-loader-page" />
+          <span className="book-loader-page" />
+        </div>
+        <p className="m-0 text-sm tracking-wide">Loading your study plan…</p>
+      </div>
+    );
   }
 
   return (

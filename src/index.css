@@ -107,3 +107,49 @@ body {
 .diagram-error { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--color-warn); text-align: left; white-space: pre-wrap; }
 
 .no-answer { color: var(--color-text-faint); font-style: italic; }
+
+/* Loading animation */
+.book-loader {
+  position: relative;
+  width: 60px;
+  height: 44px;
+  border: 2px solid var(--color-border-strong);
+  border-radius: 8px;
+  background: var(--color-panel);
+  overflow: hidden;
+}
+
+.book-loader::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  background: var(--color-border);
+  transform: translateX(-50%);
+}
+
+.book-loader-page {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 50%;
+  width: 26px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--color-accent-soft), transparent);
+  transform-origin: left center;
+  animation: pageTurn 1.4s ease-in-out infinite;
+  opacity: 0;
+}
+
+.book-loader-page:nth-child(1) { animation-delay: 0s; }
+.book-loader-page:nth-child(2) { animation-delay: 0.25s; }
+.book-loader-page:nth-child(3) { animation-delay: 0.5s; }
+
+@keyframes pageTurn {
+  0% { transform: rotateY(0deg); opacity: 0; }
+  15% { opacity: 1; }
+  50% { transform: rotateY(-170deg); opacity: 0.9; }
+  100% { transform: rotateY(-170deg); opacity: 0; }
+}
