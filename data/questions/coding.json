@@ -1,0 +1,21 @@
+[
+  {
+    "id": "code-01",
+    "q": "Build a simple CRUD Spring Boot Application backend for an employee management system and connect it to a database (H2, MySQL, MongoDB).",
+    "priority": true,
+    "sub": [
+      "Add all the necessary dependencies in the POM.",
+      "Create folders following the MVC architecture (domain, controller, service, repository, response, etc.)",
+      "Create all the necessary class files (entity class, controller class, service class.)",
+      "Create five CRUD operations (create an employee, get an employee by id, get all employees, update an employee, delete an employee)",
+      "Test the five endpoints using Postman and show they work.",
+      "Make sure you have all the necessary annotations.",
+      "Make sure your code follows best practices (naming conventions, endpoint design, returns a ResponseEntity<T>)"
+    ]
+  },
+  {
+    "id": "code-02",
+    "q": "React: Fetch the first 3 names and email IDs from the endpoint https://jsonplaceholder.typicode.com/comments and display it on the screen",
+    "priority": true
+  }
+]

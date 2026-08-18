@@ -1,0 +1,11 @@
+[
+  { "id": "tj-01", "q": "Offshore team vs. Onshore team", "priority": true },
+  { "id": "tj-02", "q": "Production Support / On-call support", "priority": true },
+  { "id": "tj-03", "q": "Team lead" },
+  { "id": "tj-04", "q": "Scrum Master", "priority": true },
+  { "id": "tj-05", "q": "Project manager" },
+  { "id": "tj-06", "q": "Product Owner", "priority": true },
+  { "id": "tj-07", "q": "Stakeholder" },
+  { "id": "tj-08", "q": "Quality Assurance / QA / QE / SDET" },
+  { "id": "tj-09", "q": "DevOps", "priority": true }
+]

@@ -1,0 +1,109 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --color-bg: #f6f7f9;
+  --color-panel: #ffffff;
+  --color-panel-2: #f0f2f5;
+  --color-border: #dfe3e8;
+  --color-border-strong: #c6ccd4;
+  --color-text: #1c2128;
+  --color-text-dim: #5b6672;
+  --color-text-faint: #8a95a1;
+  --color-accent: #2f6feb;
+  --color-accent-soft: #e6efff;
+  --color-star: #d98a04;
+  --color-ok: #1a7f47;
+  --color-ok-soft: #e3f5ea;
+  --color-warn: #a2650b;
+  --color-warn-soft: #fdf3df;
+  --color-code-bg: #1f2430;
+  --color-code-text: #e6e9ef;
+}
+
+[data-theme="dark"] {
+  --color-bg: #10141b;
+  --color-panel: #171c25;
+  --color-panel-2: #1e2530;
+  --color-border: #2a323e;
+  --color-border-strong: #3a4553;
+  --color-text: #e6e9ef;
+  --color-text-dim: #a3adba;
+  --color-text-faint: #76818f;
+  --color-accent: #6fa0ff;
+  --color-accent-soft: #1c2740;
+  --color-star: #f0b429;
+  --color-ok: #5ed39a;
+  --color-ok-soft: #16302a;
+  --color-warn: #e8b563;
+  --color-warn-soft: #302716;
+  --color-code-bg: #0d1117;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Syntax highlighting tokens */
+.tok-comment { color: #7c8798; font-style: italic; }
+.tok-string  { color: #9ad19a; }
+.tok-keyword { color: #d8a0ff; }
+.tok-number  { color: #f2b880; }
+.tok-anno    { color: #62c2d8; }
+.tok-type    { color: #7fc5ff; }
+.tok-fn      { color: #f0d68a; }
+
+/* Answer prose styles */
+.answer > :first-child { margin-top: 0; }
+.answer > :last-child { margin-bottom: 0; }
+.answer h3 { font-size: 14px; margin: 20px 0 8px; letter-spacing: 0.01em; }
+.answer h4 { font-size: 13px; margin: 16px 0 6px; color: var(--color-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
+.answer p { margin: 0 0 11px; }
+.answer ul, .answer ol { margin: 0 0 12px; padding-left: 22px; }
+.answer li { margin-bottom: 4px; }
+.answer strong { font-weight: 650; }
+.answer blockquote {
+  margin: 0 0 12px;
+  padding: 9px 14px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-accent-soft);
+  border-radius: 0 8px 8px 0;
+  color: var(--color-text);
+}
+.answer blockquote p:last-child { margin-bottom: 0; }
+.answer code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.87em;
+  background: var(--color-panel-2);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.answer pre {
+  margin: 0 0 13px;
+  padding: 13px 15px;
+  background: var(--color-code-bg);
+  border-radius: 8px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.62;
+}
+.answer pre code { background: none; border: 0; padding: 0; color: var(--color-code-text); font-size: inherit; }
+.answer table { border-collapse: collapse; width: 100%; margin: 0 0 14px; font-size: 13.5px; }
+.answer th, .answer td { border: 1px solid var(--color-border); padding: 7px 10px; text-align: left; vertical-align: top; }
+.answer th { background: var(--color-panel-2); font-weight: 650; }
+
+.diagram { margin: 0 0 14px; padding: 14px; background: var(--color-panel-2); border: 1px solid var(--color-border); border-radius: 8px; text-align: center; overflow-x: auto; }
+.diagram svg { max-width: 100%; height: auto; }
+.diagram-error { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--color-warn); text-align: left; white-space: pre-wrap; }
+
+.no-answer { color: var(--color-text-faint); font-style: italic; }

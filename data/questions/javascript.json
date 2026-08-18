@@ -1,0 +1,23 @@
+[
+  { "id": "js-01", "q": "What is ES6?" },
+  { "id": "js-02", "q": "What is Hoisting?", "priority": true },
+  { "id": "js-03", "q": "What are the differences between Var, Let, and Const?", "priority": true },
+  { "id": "js-04", "q": "What is the difference between == and ===?", "priority": true },
+  { "id": "js-05", "q": "How does JavaScript compile?" },
+  { "id": "js-06", "q": "What does \"this\" refer to?", "priority": true },
+  { "id": "js-07", "q": "What are JavaScript Scopes?" },
+  { "id": "js-08", "q": "What is closure in JavaScript?", "priority": true },
+  { "id": "js-09", "q": "What is Callback Hell?" },
+  { "id": "js-10", "q": "What is a Promise?", "priority": true },
+  { "id": "js-11", "q": "What are some new features introduced with ES6?" },
+  { "id": "js-12", "q": "What is Event Propagation?" },
+  { "id": "js-13", "q": "What is event.preventDefault?" },
+  { "id": "js-14", "q": "Is JavaScript a single or multithreaded language?" },
+  { "id": "js-15", "q": "What is the Event Loop?", "priority": true },
+  { "id": "js-16", "q": "What do call stack and callback queue do?" },
+  { "id": "js-17", "q": "What does it mean when we say that JavaScript is a Dynamically Typed Language?" },
+  { "id": "js-18", "q": "What are some benefits of using TypeScript?", "priority": true },
+  { "id": "js-19", "q": "What is Static Type Checking?" },
+  { "id": "js-20", "q": "What is an Interface in TypeScript?" },
+  { "id": "js-21", "q": "What is the difference between type \"any\" and type \"unknown\"?" }
+]

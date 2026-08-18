@@ -1,0 +1,26 @@
+async function json(res) {
+  const text = await res.text();
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw Object.assign(new Error('Invalid server response'), { status: res.status });
+    }
+  }
+  if (!res.ok) {
+    throw Object.assign(new Error(data.error || `Server returned ${res.status}`), { status: res.status, data });
+  }
+  return data;
+}
+
+export const api = {
+  me: () => fetch('/api/auth/me').then(json),
+  register: (body) => fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(json),
+  login: (body) => fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(json),
+  logout: () => fetch('/api/auth/logout', { method: 'POST' }).then(json),
+  bundle: () => fetch('/api/bundle').then(json),
+  saveAnswer: (sectionId, questionId, answer) => fetch(`/api/answers/${sectionId}/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) }).then(json),
+  saveProgress: (progress) => fetch('/api/progress', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(progress) }).then(json),
+  saveNote: (questionId, note) => fetch(`/api/notes/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) }).then(json),
+};

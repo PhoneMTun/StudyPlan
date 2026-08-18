@@ -1,0 +1,12 @@
+[
+  { "id": "ps-01", "q": "What is your role and what are your responsibilities in your most recent project? Can you talk about it on a higher level without involving too much detail?", "priority": true },
+  { "id": "ps-02", "q": "How many microservices applications did you work on?", "priority": true },
+  { "id": "ps-03", "q": "Can you pick one of the services that you are most proud of? What does it do? Who are the users of this service?", "priority": true },
+  { "id": "ps-04", "q": "What are some of the endpoints you provided in this service? Can you give me an example of the end to end flow of a request? What's the HTTP method type? Input and output?", "priority": true },
+  { "id": "ps-05", "q": "Can you tell me about how you achieved authentication and authorization in your application?", "priority": true, "sub": ["Follow up: You mentioned Spring Security with JWT, can you tell me the flow of how a user is authenticated and authorized?", "How is the token generated?", "Where is the token stored?", "How and where is the token used?"] },
+  { "id": "ps-06", "q": "What databases are you using for these services? Why do you use both SQL and NoSQL databases?", "priority": true },
+  { "id": "ps-07", "q": "You have used RabbitMQ/Kafka in this project, why did you choose this way of communication between Microservices instead of just making API calls?", "priority": true },
+  { "id": "ps-08", "q": "How to find bugs or failures in service using ELK?" },
+  { "id": "ps-09", "q": "When you joined your team, did you have to build the functionalities from the ground up or were there pre-existing frameworks in place?" },
+  { "id": "ps-10", "q": "How do you monitor the live status of your application? (Spring Actuator, Datadog, Grafana, etc)", "priority": true }
+]

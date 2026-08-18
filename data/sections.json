@@ -1,0 +1,86 @@
+[
+  {
+    "id": "java-core",
+    "title": "Java Core",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "OOP, collections, exceptions, concurrency, serialization and the JVM. The single largest and most heavily asked section."
+  },
+  {
+    "id": "java-8",
+    "title": "Java 8",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "Lambdas, functional interfaces, the Stream API and Optional."
+  },
+  {
+    "id": "design-patterns",
+    "title": "Design Patterns",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "Singleton and factory in depth, plus builder, gateway, circuit breaker, proxy, observer and chain of responsibility."
+  },
+  {
+    "id": "database",
+    "title": "JDBC, Hibernate, Database",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "JDBC and JdbcTemplate, Hibernate sessions, mappings, caching and fetching, plus SQL query exercises, ACID and CAP."
+  },
+  {
+    "id": "spring",
+    "title": "Spring",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "IoC and dependency injection, bean scopes, Spring MVC, REST, AOP, Security with JWT and testing with Mockito."
+  },
+  {
+    "id": "microservices",
+    "title": "Microservices",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "Architecture, resilience, messaging with RabbitMQ and Kafka, CI/CD, monitoring, and distributed transactions."
+  },
+  {
+    "id": "jargon",
+    "title": "Technical Jargon",
+    "source": "Project Story and AWS Questions",
+    "blurb": "The team-and-process vocabulary interviewers expect you to use naturally. Read this before the project story section."
+  },
+  {
+    "id": "project-story",
+    "title": "Project Story",
+    "source": "Project Story and AWS Questions",
+    "blurb": "Your role, your services, your endpoints, auth flow and databases. The client round lives or dies here."
+  },
+  {
+    "id": "deployment",
+    "title": "Deployment and CI/CD",
+    "source": "Project Story and AWS Questions",
+    "blurb": "Pipeline walkthrough, production bug response, team composition, on-call, and the five deployment strategies."
+  },
+  {
+    "id": "aws",
+    "title": "AWS",
+    "source": "Project Story and AWS Questions",
+    "blurb": "Route 53, ELB, EC2/ECS/EKS, CloudFormation, S3, RDS, DynamoDB, Lambda, IAM, CloudWatch and SQS/SNS."
+  },
+  {
+    "id": "javascript",
+    "title": "JavaScript and TypeScript",
+    "source": "JFS Overall Mock Questions (optional)",
+    "blurb": "Scope and hoisting, this, closures, promises, the event loop, and TypeScript basics."
+  },
+  {
+    "id": "angular",
+    "title": "Angular",
+    "source": "JFS Overall Mock Questions (optional)",
+    "blurb": "Components and directives, forms, routing, RxJS and observables, change detection and NgRx."
+  },
+  {
+    "id": "react",
+    "title": "React",
+    "source": "JFS Overall Mock Questions (optional)",
+    "blurb": "JSX, hooks, props and state, context, Redux and the virtual DOM."
+  },
+  {
+    "id": "coding",
+    "title": "Live Coding Exercises",
+    "source": "JFS Overall Mock Questions",
+    "blurb": "The Spring Boot CRUD build and the React fetch exercise, with complete working solutions to rehearse."
+  }
+]

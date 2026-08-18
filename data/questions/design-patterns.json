@@ -1,0 +1,17 @@
+[
+  { "id": "dp-01", "q": "What design patterns have you used?", "priority": true },
+  { "id": "dp-02", "q": "What is the Singleton Design Pattern?", "priority": true },
+  { "id": "dp-03", "q": "How to create a singleton? (eager initialization and lazy initialization) Please provide an implementation.", "priority": true },
+  { "id": "dp-04", "q": "Is Singleton thread safe?" },
+  { "id": "dp-05", "q": "How to make singleton thread safe? (for both eager and lazy)", "priority": true },
+  { "id": "dp-06", "q": "How to prevent Singleton Pattern from Reflection, Serialization and Cloning?" },
+  { "id": "dp-07", "q": "What is the factory design pattern? Why do we use factories? How do you use this design pattern in your application?", "priority": true },
+  { "id": "dp-08", "q": "Provide a code example for factory design pattern" },
+  { "id": "dp-09", "q": "Difference between factory vs. abstract factory design pattern" },
+  { "id": "dp-10", "q": "Provide a code example for builder design pattern" },
+  { "id": "dp-11", "q": "Explain the API gateway design pattern", "priority": true },
+  { "id": "dp-12", "q": "Explain the circuit breaker design pattern", "priority": true },
+  { "id": "dp-13", "q": "Explain proxy design pattern" },
+  { "id": "dp-14", "q": "Explain Observer design pattern" },
+  { "id": "dp-15", "q": "Explain Chain of Responsibility design pattern" }
+]

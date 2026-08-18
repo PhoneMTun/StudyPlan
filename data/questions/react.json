@@ -1,0 +1,19 @@
+[
+  { "id": "re-01", "q": "What is JSX and how is it different from HTML and JavaScript?", "priority": true },
+  { "id": "re-02", "q": "Name some lifecycle methods" },
+  { "id": "re-03", "q": "What are the differences between useCallback and useMemo?", "priority": true },
+  { "id": "re-04", "q": "Render function? What does it return?" },
+  { "id": "re-05", "q": "What is a Single page application?" },
+  { "id": "re-06", "q": "What is a React Route Guard?" },
+  { "id": "re-07", "q": "What are props and states? How do you pass data from parent to child and vice versa?", "priority": true },
+  { "id": "re-08", "q": "What is prop drilling? How do you prevent it?", "priority": true },
+  { "id": "re-09", "q": "What is the Context API?", "priority": true },
+  { "id": "re-10", "q": "What is React Redux?", "priority": true },
+  { "id": "re-11", "q": "What are React components?" },
+  { "id": "re-12", "q": "What are hooks?", "priority": true },
+  { "id": "re-13", "q": "What do useState, useEffect, useContext do?", "priority": true },
+  { "id": "re-14", "q": "What is a ref in React?" },
+  { "id": "re-15", "q": "How do you make api calls to the backend API?", "priority": true },
+  { "id": "re-16", "q": "How do you store data in the browser using React?" },
+  { "id": "re-17", "q": "What is the virtual DOM in React?", "priority": true }
+]
