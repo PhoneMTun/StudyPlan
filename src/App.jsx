@@ -79,17 +79,6 @@ function AppInner() {
     });
   }, [sections]);
 
-  const handleGoHome = useCallback(() => {
-    const first = sections[0];
-    if (!first) return;
-    setActiveSection(first.id);
-    setOpenSet(new Set());
-    setSearch('');
-    setFilter('all');
-    location.hash = first.id;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [sections]);
-
   const handleSelectSection = useCallback((id) => {
     setActiveSection(id);
     setOpenSet(new Set());
@@ -167,7 +156,6 @@ function AppInner() {
           onSelectSection={handleSelectSection}
           search={search}
           onSearchChange={setSearch}
-          onGoHome={handleGoHome}
         />
         <main className="min-w-0 px-7 pb-20 max-md:px-4">
           <Topbar
@@ -177,7 +165,6 @@ function AppInner() {
             onCollapseAll={handleCollapseAll}
             onPrint={() => setShowPrint(true)}
             onShowAuth={handleRequestAuth}
-            onGoHome={handleGoHome}
           />
           <div className="mb-2 md:hidden">
             <input
