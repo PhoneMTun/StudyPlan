@@ -1,6 +1,6 @@
 import { useAuth } from '../hooks/useAuth';
 
-export default function Topbar({ title, blurb, onExpandAll, onCollapseAll, onPrint, onShowAuth }) {
+export default function Topbar({ title, blurb, onExpandAll, onCollapseAll, onPrint, onShowAuth, onGoHome }) {
   const { user, logout } = useAuth();
 
   return (
@@ -10,6 +10,13 @@ export default function Topbar({ title, blurb, onExpandAll, onCollapseAll, onPri
         {blurb && <p className="mt-1 mb-0 text-[13px] text-text-dim max-w-[68ch]">{blurb}</p>}
       </div>
       <div className="flex gap-1.5 shrink-0 items-center">
+        <button
+          onClick={onGoHome}
+          className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
+          title="Back to the first section"
+        >
+          Start
+        </button>
         {user ? (
           <>
             <span className="text-[13px] font-semibold text-text-dim">{user.username}</span>

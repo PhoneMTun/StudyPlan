@@ -3,7 +3,7 @@ import { useBundle } from '../hooks/useBundle';
 import { useTheme } from '../hooks/useTheme';
 import { useToast } from './Toast';
 
-export default function Sidebar({ activeSection, onSelectSection, search, onSearchChange }) {
+export default function Sidebar({ activeSection, onSelectSection, search, onSearchChange, onGoHome }) {
   const { sections, progress } = useBundle();
   const { toggleTheme } = useTheme();
   const toast = useToast();
@@ -48,8 +48,16 @@ export default function Sidebar({ activeSection, onSelectSection, search, onSear
 
   return (
     <aside className="sticky top-0 h-screen flex flex-col gap-3.5 py-[18px] px-3.5 bg-panel border-r border-border max-md:static max-md:h-auto">
-      <div className="flex items-center justify-between">
-        <h1 className="m-0 text-[17px] font-semibold tracking-tight">Study Plan</h1>
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onGoHome}
+          className="flex items-center gap-2 min-w-0 border-0 bg-transparent p-0 cursor-pointer text-left"
+          title="Go to start"
+        >
+          <img src="/favicon-32.png?v=4" alt="" width="22" height="22" className="rounded-[6px] shrink-0" />
+          <h1 className="m-0 text-[17px] font-semibold tracking-tight truncate">Study Plan</h1>
+        </button>
         <button
           onClick={toggleTheme}
           className="w-[30px] h-[30px] rounded-lg border border-border bg-panel-2 text-text-dim text-sm cursor-pointer hover:border-border-strong hover:text-text"

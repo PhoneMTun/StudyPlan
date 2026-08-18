@@ -5,6 +5,14 @@ import '../src/print.css';
 export const metadata: Metadata = {
   title: 'Interview Study Plan',
   description: 'A focused Java full-stack and cloud interview study plan with progress tracking, notes, and editable answers.',
+  icons: {
+    icon: [
+      { url: '/favicon.ico?v=4', sizes: 'any' },
+      { url: '/favicon-32.png?v=4', type: 'image/png', sizes: '32x32' },
+      { url: '/favicon.svg?v=4', type: 'image/svg+xml' },
+    ],
+    apple: '/apple-touch-icon.png?v=4',
+  },
 };
 
 const themeScript = `

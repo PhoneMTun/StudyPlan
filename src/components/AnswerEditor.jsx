@@ -6,6 +6,7 @@ export default function AnswerEditor({ sectionId, questionId, initialAnswer, onS
   const [value, setValue] = useState(initialAnswer || '');
   const [saveState, setSaveState] = useState('');
   const [saveClass, setSaveClass] = useState('');
+  const [historyRevision, setHistoryRevision] = useState(0);
   const previewRef = useRef(null);
   const saveTimer = useRef(null);
   const previewTimer = useRef(null);
@@ -30,6 +31,7 @@ export default function AnswerEditor({ sectionId, questionId, initialAnswer, onS
       await onSave(sectionId, questionId, v);
       setSaveState('Saved');
       setSaveClass('text-ok');
+      setHistoryRevision((n) => n + 1);
     } catch {
       setSaveState('Save failed');
       setSaveClass('text-[#c0392b]');
@@ -72,26 +74,36 @@ export default function AnswerEditor({ sectionId, questionId, initialAnswer, onS
       <p className="text-[11.5px] text-text-faint mt-2 mb-0">
         Markdown supported. Use a <code className="text-[11px]">```mermaid</code> fenced block for a diagram and <code className="text-[11px]">```java</code> for code. Saves automatically.
       </p>
-      <div className="flex items-center gap-1.5 mt-3.5 pt-3 border-t border-border flex-wrap">
-        <span className={`text-[11.5px] min-w-[84px] text-text-faint ${saveClass}`}>{saveState}</span>
-        <AnswerHistory
-          sectionId={sectionId}
-          questionId={questionId}
-          onRestore={(answer) => { setValue(answer); commit(answer); }}
-        />
-        <span className="flex-1" />
-        <button
-          onClick={() => { setValue(initialAnswer || ''); commit(initialAnswer || ''); }}
-          className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
-        >
-          Revert
-        </button>
-        <button
-          onClick={() => { commit(value).then(() => onDone()); }}
-          className="text-[13px] font-medium py-[7px] px-[13px] rounded-lg bg-accent text-white border-0 cursor-pointer hover:brightness-108"
-        >
-          Done
-        </button>
+      <div className="mt-3.5 pt-3 border-t border-border">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className={`text-[11.5px] min-w-[84px] text-text-faint ${saveClass}`}>{saveState}</span>
+          <span className="flex-1" />
+          <button
+            onClick={() => { setValue(initialAnswer || ''); commit(initialAnswer || ''); }}
+            className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
+          >
+            Revert
+          </button>
+          <button
+            onClick={() => { commit(value).then(() => onDone()); }}
+            className="text-[13px] font-medium py-[7px] px-[13px] rounded-lg bg-accent text-white border-0 cursor-pointer hover:brightness-108"
+          >
+            Done
+          </button>
+        </div>
+        <div className="mt-2">
+          <AnswerHistory
+            sectionId={sectionId}
+            questionId={questionId}
+            revision={historyRevision}
+            onRestore={(answer) => {
+              setValue(answer);
+              setSaveState('Restored');
+              setSaveClass('text-ok');
+              setHistoryRevision((n) => n + 1);
+            }}
+          />
+        </div>
       </div>
     </div>
   );

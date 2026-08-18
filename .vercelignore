@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-vercel
+.wrangler
+.git
+*.tsbuildinfo
+data/study.db
+data/study.db-shm
+data/study.db-wal

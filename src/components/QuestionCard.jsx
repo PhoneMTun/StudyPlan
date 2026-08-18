@@ -3,6 +3,7 @@ import { useBundle } from '../hooks/useBundle';
 import { useAuth } from '../hooks/useAuth';
 import AnswerView from './AnswerView';
 import AnswerEditor from './AnswerEditor';
+import AnswerHistory from './AnswerHistory';
 import NotesView from './NotesView';
 import NotesEditor from './NotesEditor';
 
@@ -54,7 +55,7 @@ export default function QuestionCard({ section, question, index, isOpen, onToggl
   const badgeClass = p.status === 'learning' ? 'bg-warn-soft text-warn' : p.status === 'confident' ? 'bg-ok-soft text-ok' : 'bg-panel-2 text-text-faint';
 
   return (
-    <article className={`bg-panel border rounded-[10px] shadow-sm overflow-hidden ${isOpen ? 'border-border-strong' : 'border-border'}`}>
+    <article className={`bg-panel border rounded-[10px] shadow-sm overflow-visible ${isOpen ? 'border-border-strong' : 'border-border'}`}>
       <div
         onClick={onToggle}
         className="grid grid-cols-[34px_1fr_auto] items-baseline gap-2.5 py-[13px] px-[15px] cursor-pointer select-none hover:bg-panel-2"
@@ -97,24 +98,36 @@ export default function QuestionCard({ section, question, index, isOpen, onToggl
           ) : (
             <>
               <AnswerView answer={question.answer} />
-              <div className="flex items-center gap-1.5 mt-3.5 pt-3 border-t border-border flex-wrap">
-                <select
-                  value={p.status}
-                  onChange={handleStatusChange}
-                  className="text-xs py-1.5 px-2 rounded-[7px] border border-border bg-panel text-text-dim cursor-pointer"
-                >
-                  {STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-                <button onClick={handleEdit} className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong">
-                  {question.answer?.trim() ? 'Edit answer' : 'Write answer'}
-                </button>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(`## ${question.q}\n\n${question.answer || ''}`); }}
-                  className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
-                >
-                  Copy
-                </button>
-                <span className="flex-1" />
+              <div className="mt-3.5 pt-3 border-t border-border">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <select
+                    value={p.status}
+                    onChange={handleStatusChange}
+                    className="text-xs py-1.5 px-2 rounded-[7px] border border-border bg-panel text-text-dim cursor-pointer"
+                  >
+                    {STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                  <button onClick={handleEdit} className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong">
+                    {question.answer?.trim() ? 'Edit answer' : 'Write answer'}
+                  </button>
+                  <button
+                    onClick={() => { navigator.clipboard.writeText(`## ${question.q}\n\n${question.answer || ''}`); }}
+                    className="text-xs py-1.5 px-2.5 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
+                  >
+                    Copy
+                  </button>
+                </div>
+                {user && (
+                  <div className="mt-2">
+                    <AnswerHistory
+                      sectionId={section.id}
+                      questionId={question.id}
+                      onRestore={(answer) => {
+                        updateAnswer(section.id, question.id, answer);
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="mt-3.5 pt-3 border-t border-border">

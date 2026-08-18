@@ -1,4 +1,6 @@
 node_modules/
+dist-vercel/
+.vercel/
 .DS_Store
 *.tmp
 .next/
@@ -7,3 +9,5 @@ node_modules/
 data/study.db-shm
 data/study.db-wal
 data/study.db
+.vercel
+.env*

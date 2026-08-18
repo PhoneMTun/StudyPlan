@@ -32,3 +32,5 @@ CREATE TABLE `progress` (
 	`starred` integer DEFAULT 0 NOT NULL,
 	PRIMARY KEY(`user_id`, `question_id`)
 );
+--> statement-breakpoint
+PRAGMA optimize;

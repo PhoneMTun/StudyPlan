@@ -23,25 +23,84 @@ type User = { id: string; username: string; email: string };
 
 const SLUG = /^[a-z0-9-]+$/;
 const HISTORY_KEEP = 50;
+const SESSION_MAX_AGE_SEC = 30 * 24 * 60 * 60;
+const PBKDF2_ITERATIONS = 100_000;
+const encoder = new TextEncoder();
 let schemaReady: Promise<void> | null = null;
 
-function json(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+function json(body: unknown, status = 200, extraHeaders?: HeadersInit) {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...extraHeaders } });
 }
 
-function getUser(request: Request): User | null {
-  const id = request.headers.get('oai-authenticated-user-id');
-  const email = request.headers.get('oai-authenticated-user-email');
-  if (id) {
-    const safeEmail = email || 'signed-in-user';
-    return { id, email: safeEmail, username: safeEmail.split('@')[0] || 'student' };
-  }
-
-  const host = new URL(request.url).hostname;
-  if (host === 'localhost' || host === '127.0.0.1') {
-    return { id: 'local-preview-user', email: 'local@preview', username: 'local-preview' };
+function cookieValue(request: Request, name: string): string | null {
+  const header = request.headers.get('Cookie') || '';
+  for (const part of header.split(';')) {
+    const [rawKey, ...rest] = part.trim().split('=');
+    if (rawKey === name) {
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return rest.join('=');
+      }
+    }
   }
   return null;
+}
+
+function toHex(bytes: Uint8Array) {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex: string) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function hashPassword(password: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return `pbkdf2:${PBKDF2_ITERATIONS}:${toHex(salt)}:${toHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password: string, stored: string) {
+  const [scheme, iter, saltHex, hashHex] = stored.split(':');
+  if (scheme !== 'pbkdf2' || !iter || !saltHex || !hashHex) return false;
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: fromHex(saltHex), iterations: Number(iter), hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return timingSafeEqual(new Uint8Array(bits), fromHex(hashHex));
+}
+
+function sessionCookie(token: string, maxAge: number, secure: boolean) {
+  return `session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+async function getSessionUser(db: D1Database, request: Request): Promise<User | null> {
+  const token = cookieValue(request, 'session');
+  if (!token) return null;
+  const row = await db.prepare(`
+    SELECT u.id, u.username, u.email
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token = ? AND s.expires_at > datetime('now')
+  `).bind(token).first<{ id: number; username: string; email: string }>();
+  return row ? { id: String(row.id), username: row.username, email: row.email } : null;
 }
 
 function initializeSchema(db: D1Database) {
@@ -79,6 +138,18 @@ function initializeSchema(db: D1Database) {
       )`),
       db.prepare(`CREATE INDEX IF NOT EXISTS idx_answer_history_lookup
         ON answer_history(user_id, section_id, question_id, saved_at DESC)`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        expires_at TEXT NOT NULL
+      )`),
     ]).then(() => undefined).catch((error) => {
       schemaReady = null;
       throw error;
@@ -128,13 +199,80 @@ async function buildBundle(db: D1Database, userId: string | null) {
   return { sections, progress, notes, generatedAt: new Date().toISOString() };
 }
 
-async function handleAuth(request: Request, action: string) {
-  const user = getUser(request);
-  if (action === 'logout' && request.method === 'POST') return json({ ok: true });
-  if (!user) return json({ error: 'Not authenticated' }, 401);
-  if (action === 'me' && request.method === 'GET') return json({ username: user.username, email: user.email });
-  if ((action === 'login' || action === 'register') && request.method === 'POST') {
-    return json({ username: user.username, email: user.email }, action === 'register' ? 201 : 200);
+function publicUser(user: User) {
+  return { username: user.username, email: user.email };
+}
+
+async function createSession(db: D1Database, userId: string) {
+  const token = `${crypto.randomUUID().replaceAll('-', '')}${crypto.randomUUID().replaceAll('-', '')}`;
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_SEC * 1000).toISOString();
+  await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, Number(userId), expiresAt).run();
+  return token;
+}
+
+async function seedAnswersForUser(db: D1Database, userId: string) {
+  const statements = [];
+  for (const section of seedBundle.sections) {
+    for (const question of section.questions) {
+      if (!question.answer) continue;
+      statements.push(db.prepare(`
+        INSERT INTO answers (user_id, section_id, question_id, content, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id, section_id, question_id) DO NOTHING
+      `).bind(userId, section.id, question.id, question.answer));
+    }
+  }
+  if (statements.length) await db.batch(statements);
+}
+
+async function handleAuth(request: Request, env: Env, action: string) {
+  const secure = new URL(request.url).protocol === 'https:';
+  if (action === 'logout' && request.method === 'POST') {
+    const token = cookieValue(request, 'session');
+    if (token) await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+    return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0, secure) });
+  }
+  if (action === 'me' && request.method === 'GET') {
+    const user = await getSessionUser(env.DB, request);
+    if (!user) return json({ error: 'Not authenticated' }, 401);
+    return json(publicUser(user));
+  }
+  if (action === 'register' && request.method === 'POST') {
+    const { username, email, password } = await readPayload(request) as {
+      username?: unknown; email?: unknown; password?: unknown;
+    };
+    if (typeof username !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
+      return json({ error: 'username, email and password are required' }, 400);
+    }
+    if (username.length < 2 || username.length > 30) return json({ error: 'Username must be 2-30 characters' }, 400);
+    if (password.length < 6) return json({ error: 'Password must be at least 6 characters' }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Invalid email address' }, 400);
+    const takenName = await env.DB.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').bind(username).first();
+    if (takenName) return json({ error: 'Username already taken' }, 409);
+    const takenEmail = await env.DB.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first();
+    if (takenEmail) return json({ error: 'Email already registered' }, 409);
+    const passwordHash = await hashPassword(password);
+    const inserted = await env.DB.prepare('INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)')
+      .bind(username, email, passwordHash).run();
+    const userId = String(inserted.meta.last_row_id);
+    await seedAnswersForUser(env.DB, userId);
+    const token = await createSession(env.DB, userId);
+    return json({ username, email }, 201, { 'Set-Cookie': sessionCookie(token, SESSION_MAX_AGE_SEC, secure) });
+  }
+  if (action === 'login' && request.method === 'POST') {
+    const { username, password } = await readPayload(request) as { username?: unknown; password?: unknown };
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      return json({ error: 'username and password are required' }, 400);
+    }
+    const row = await env.DB.prepare('SELECT id, username, email, password_hash FROM users WHERE username = ? COLLATE NOCASE')
+      .bind(username).first<{ id: number; username: string; email: string; password_hash: string }>();
+    if (!row || !(await verifyPassword(password, row.password_hash))) {
+      return json({ error: 'Invalid username or password' }, 401);
+    }
+    const token = await createSession(env.DB, String(row.id));
+    return json({ username: row.username, email: row.email }, 200, {
+      'Set-Cookie': sessionCookie(token, SESSION_MAX_AGE_SEC, secure),
+    });
   }
   return json({ error: 'Unknown auth endpoint' }, 404);
 }
@@ -157,12 +295,31 @@ async function saveAnswer(request: Request, env: Env, user: User, sectionId: str
     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(user_id, section_id, question_id)
     DO UPDATE SET content = excluded.content, updated_at = CURRENT_TIMESTAMP`).bind(user.id, sectionId, questionId, next));
-  statements.push(env.DB.prepare(`DELETE FROM answer_history WHERE id IN (
-    SELECT id FROM answer_history WHERE user_id = ? AND section_id = ? AND question_id = ?
-    ORDER BY saved_at DESC, id DESC LIMIT -1 OFFSET ?
-  )`).bind(user.id, sectionId, questionId, HISTORY_KEEP));
   await env.DB.batch(statements);
+  await pruneHistory(env.DB, user.id, sectionId, questionId);
   return json({ saved: true, savedAt: new Date().toISOString() });
+}
+
+function toIso(value: unknown) {
+  if (!value) return new Date().toISOString();
+  const raw = String(value);
+  const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T') + 'Z');
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+}
+
+async function pruneHistory(db: D1Database, userId: string, sectionId: string, questionId: string) {
+  try {
+    await db.prepare(`DELETE FROM answer_history WHERE id IN (
+      SELECT id FROM (
+        SELECT id FROM answer_history
+        WHERE user_id = ? AND section_id = ? AND question_id = ?
+        ORDER BY saved_at DESC, id DESC
+        LIMIT 1000 OFFSET ?
+      )
+    )`).bind(userId, sectionId, questionId, HISTORY_KEEP).run();
+  } catch (error) {
+    console.error('Failed to prune answer history', error);
+  }
 }
 
 async function getHistory(env: Env, user: User, sectionId: string, questionId: string) {
@@ -172,7 +329,7 @@ async function getHistory(env: Env, user: User, sectionId: string, questionId: s
   return json({
     history: (result.results as Array<{ id: number; content: string; saved_at: string }>).map((row) => ({
       id: row.id,
-      savedAt: row.saved_at,
+      savedAt: toIso(row.saved_at),
       preview: row.content.slice(0, 140).replace(/\s+/g, ' ').trim(),
       length: row.content.length,
     })),
@@ -213,18 +370,37 @@ async function restoreAnswer(request: Request, env: Env, user: User, sectionId: 
   return json({ restored: true, answer: restored.content, savedAt: new Date().toISOString() });
 }
 
+async function deleteHistoryEntry(env: Env, user: User, sectionId: string, questionId: string, historyId: number) {
+  const result = await env.DB.prepare(`
+    DELETE FROM answer_history
+    WHERE id = ? AND user_id = ? AND section_id = ? AND question_id = ?
+  `).bind(historyId, user.id, sectionId, questionId).run();
+  if (!result.meta.changes) return json({ error: 'History entry not found' }, 404);
+  return json({ deleted: true });
+}
+
+async function clearHistory(env: Env, user: User, sectionId: string, questionId: string) {
+  await env.DB.prepare(`
+    DELETE FROM answer_history WHERE user_id = ? AND section_id = ? AND question_id = ?
+  `).bind(user.id, sectionId, questionId).run();
+  return json({ deleted: true });
+}
+
 async function handleApi(request: Request, env: Env) {
   await initializeSchema(env.DB);
   const url = new URL(request.url);
   const segments = url.pathname.split('/').filter(Boolean);
+  if (segments[1] === 'auth') return handleAuth(request, env, segments[2] || '');
 
-  if (segments[1] === 'auth') return handleAuth(request, segments[2] || '');
-
-  const user = getUser(request);
+  const user = await getSessionUser(env.DB, request);
   if (request.method === 'GET' && segments[1] === 'bundle') {
     return json(await buildBundle(env.DB, user?.id || null));
   }
   if (!user) return json({ error: 'Not authenticated' }, 401);
+  return handleAuthedApi(request, env, user, segments);
+}
+
+async function handleAuthedApi(request: Request, env: Env, user: User, segments: string[]) {
 
   if (segments[1] === 'answers' && segments.length >= 4) {
     const sectionId = segments[2];
@@ -232,6 +408,14 @@ async function handleApi(request: Request, env: Env) {
     if (!SLUG.test(sectionId) || !SLUG.test(questionId)) return json({ error: 'Invalid section or question id' }, 400);
     if (segments.length === 4 && request.method === 'PUT') return saveAnswer(request, env, user, sectionId, questionId);
     if (segments[4] === 'history' && request.method === 'GET') return getHistory(env, user, sectionId, questionId);
+    if (segments[4] === 'history' && request.method === 'DELETE' && segments.length === 5) {
+      return clearHistory(env, user, sectionId, questionId);
+    }
+    if (segments[4] === 'history' && request.method === 'DELETE' && segments.length === 6) {
+      const historyId = Number(segments[5]);
+      if (!Number.isInteger(historyId)) return json({ error: 'Invalid history id' }, 400);
+      return deleteHistoryEntry(env, user, sectionId, questionId, historyId);
+    }
     if (segments[4] === 'restore' && request.method === 'POST') return restoreAnswer(request, env, user, sectionId, questionId);
   }
 
