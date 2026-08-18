@@ -1,64 +1,56 @@
-**DynamoDB Streams** is an ordered, time-ordered **change data capture** log for a DynamoDB table. When you enable it, every item-level modification — insert, update, delete — is captured as a stream record, available for 24 hours.
+A DynamoDB Stream is an ordered log of item-level changes in a table — every insert, update, and delete produces a record in the stream. I'd enable it when I need to react to data changes without the writing application knowing about it.
 
-```mermaid
-flowchart LR
-  App["Application"] -->|"PutItem / UpdateItem / DeleteItem"| DDB[("DynamoDB table<br/>Orders")]
-  DDB --> Stream["DynamoDB Stream<br/>ordered per partition key, 24h retention"]
-  Stream -->|"event source mapping"| L["Lambda"]
-  L --> Search["Update OpenSearch index"]
-  L --> Agg["Update an aggregate table"]
-  L --> SNS["Publish a notification"]
-  Stream --> KDS["Kinesis Data Streams (optional, longer retention)"]
+The stream view type matters. **`KEYS_ONLY`** gives just the partition and sort key — cheapest but I can't see what changed. **`NEW_IMAGE`** gives the item after the change. **`OLD_IMAGE`** gives the item before. **`NEW_AND_OLD_IMAGES`** gives both, which is what I need to compute what actually changed — did the status field go from PENDING to SHIPPED, or did something else change?
+
+With Lambda as the consumer, an event source mapping polls the stream shards. I don't write polling code, and Lambda scales with shard count automatically. The execution role needs `dynamodb:GetRecords`, `dynamodb:GetShardIterator`, `dynamodb:DescribeStream`, and `dynamodb:ListStreams` on the stream ARN.
+
+```yaml
+OrderTable:
+  Type: AWS::DynamoDB::Table
+  Properties:
+    TableName: Orders
+    StreamSpecification:
+      StreamViewType: NEW_AND_OLD_IMAGES
+
+SearchIndexerMapping:
+  Type: AWS::Lambda::EventSourceMapping
+  Properties:
+    EventSourceArn: !GetAtt OrderTable.StreamArn
+    FunctionName: !GetAtt SearchIndexer.Arn
+    StartingPosition: LATEST
+    BisectBatchOnFunctionError: true
+    DestinationConfig:
+      OnFailure:
+        Destination: !GetAtt StreamDlq.Arn
 ```
 
-**The four view types**, which is a common precise question:
+That's the whole wiring. Order Service writes an item. The stream record shows up. Lambda indexes it into OpenSearch. If the Lambda fails, `BisectBatchOnFunctionError` splits the batch to isolate the poison record, and `OnFailure` dumps it to SQS so it doesn't block the shard for 24 hours.
 
-| `StreamViewType` | Record contains |
-| --- | --- |
-| `KEYS_ONLY` | Only the key attributes of the changed item |
-| `NEW_IMAGE` | The entire item **after** the change |
-| `OLD_IMAGE` | The entire item **before** the change |
-| **`NEW_AND_OLD_IMAGES`** | Both — which is what you need to compute what actually changed |
+What I use streams for in practice. Triggers when a new order row should kick off downstream processing — send a notification, update a search index. Maintaining a read model or aggregate table in sync with the source — effectively CQRS where the stream consumer builds the read side. Cross-region replication, which is the mechanism underneath DynamoDB Global Tables. And solving the dual-write problem: write to DynamoDB, the stream event fires, the consumer does the side effect. The event *is* the write, so I can't commit the database change and fail to publish the event.
 
-**What it is for:**
-
-1. **Triggers.** Run code in reaction to a data change without the writing application knowing about it. A new order row triggers a notification; a status change triggers a downstream workflow.
-2. **Maintaining derived data.** Keep a search index (OpenSearch) or an aggregate table in sync with the source table — a CQRS read model, effectively.
-3. **Cross-region replication.** This is the mechanism underneath **DynamoDB Global Tables**.
-4. **Auditing.** With `NEW_AND_OLD_IMAGES` you get a complete before-and-after record of every change, written to S3 for a permanent audit trail.
-5. **Event-driven architecture.** The stream becomes an event source, so a data change *is* the event, which neatly solves the dual-write problem — you cannot commit the write and fail to publish the event, because the event *is* the write.
-
-**With Lambda**, which is the usual consumer:
+Properties worth mentioning. Ordering is guaranteed **per partition key**, not across the table. Two different customers' orders can appear out of order relative to each other, but all changes to one customer's orders are ordered. 24-hour retention — if my consumer is broken longer than a day, those changes are lost from the stream, so I alert on **iterator age** (how far behind the consumer is). At-least-once delivery to Lambda means the handler must be **idempotent** — processing the same record twice must not create duplicate side effects. We tracked processed record IDs in a separate DynamoDB table with a conditional write.
 
 ```java
-public class OrderStreamHandler implements RequestHandler<DynamodbEvent, Void> {
-
-    @Override
-    public Void handleRequest(DynamodbEvent event, Context context) {
-        for (DynamodbEvent.DynamodbStreamRecord record : event.getRecords()) {
-            switch (record.getEventName()) {
-                case "INSERT" -> indexNewOrder(record.getDynamodb().getNewImage());
-                case "MODIFY"  -> reindex(record.getDynamodb().getOldImage(),
-                                          record.getDynamodb().getNewImage());
-                case "REMOVE"  -> removeFromIndex(record.getDynamodb().getKeys());
-            }
-        }
-        return null;
-    }
+try {
+    idempotency.putItem(PutItemRequest.builder()
+        .tableName("processed-stream-events")
+        .item(Map.of("eventId", AttributeValue.fromS(record.eventID())))
+        .conditionExpression("attribute_not_exists(eventId)")
+        .build());
+} catch (ConditionalCheckFailedException e) {
+    return; // already processed — duplicate delivery
 }
+indexToOpenSearch(record);
 ```
 
-The wiring is an **event source mapping** — Lambda polls the stream shards on your behalf, so you do not write polling code, and it scales with the number of shards.
+That's the idempotency pattern I'd talk through. Conditional write fails if we've seen the event ID. Safe to retry.
 
-**The properties and constraints worth knowing:**
+On our platform, Order Service wrote orders to DynamoDB. A Lambda consumer on the stream updated OpenSearch so the search API stayed in sync without Order Service knowing about Elasticsearch. If the Lambda failed, orders still saved — the stream retained the change until the consumer recovered.
 
-- **Ordering is guaranteed per partition key**, not across the table. Two updates to the same item arrive in order; updates to different items may not.
-- **Exactly one record per modification**, and each record appears **once** in the stream.
-- **24-hour retention.** If your consumer is broken for longer than a day, those changes are lost — which is why you alert on iterator age. **Kinesis Data Streams for DynamoDB** is the alternative when you need up to a year of retention.
-- **At-least-once delivery to Lambda**, so the handler must be **idempotent**. A retry after a partial failure will reprocess records.
-- **Poison records block the shard.** A record that always fails is retried until it expires, stalling everything behind it — the same problem as a poison message in a queue. The fixes are `maximumRetryAttempts`, `bisectBatchOnFunctionError`, and an **on-failure destination** (an SQS queue or SNS topic) acting as a dead letter queue.
-- **`ApproximateAgeOfOldestRecord` (iterator age)** is the metric to alert on. A rising iterator age means the consumer cannot keep up, and you have less than 24 hours to fix it before data loss.
-- **Only one Lambda per stream is the recommended pattern.** DynamoDB Streams supports at most two consumers per shard; if you need many consumers, fan out through SNS or EventBridge rather than attaching several readers.
-- **TTL deletions appear in the stream** with a `userIdentity` marking them as principal `dynamodb.amazonaws.com`, so you can distinguish an expiry from a real delete — useful for archiving expired items to S3.
+```bash
+aws dynamodb describe-table --table-name Orders \
+  --query 'Table.LatestStreamArn'
+aws lambda list-event-source-mappings --function-name search-indexer
+```
 
-**How I would summarise it:** DynamoDB Streams turns a table into an event source, which is how you build reactive, event-driven behaviour on DynamoDB without any dual-write problem. The two things to get right are idempotency in the consumer and an alert on iterator age.
+If someone asks about Kinesis as an alternative — Kinesis Data Streams is a general-purpose streaming service with longer retention (up to 365 days) and more flexible consumers. DynamoDB Streams is simpler when the source of truth is already DynamoDB — no separate stream to manage, automatic shard management, and the events map directly to item changes.

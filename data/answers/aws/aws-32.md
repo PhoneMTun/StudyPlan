@@ -1,80 +1,37 @@
-**AWS Lambda** is a serverless compute service: you upload a function, and AWS runs it in response to an event, scaling automatically and charging **per millisecond of execution**. There is no server to provision, patch or scale, and nothing to pay for when it is idle.
+Yes, I've used both. **Lambda** is a single unit of event-driven compute — you upload code, AWS runs it when something triggers it, and you pay per invocation and duration. No servers to manage, scales automatically, 15-minute max execution time.
 
-**AWS Step Functions** is a **serverless workflow orchestrator**. You define a state machine — a sequence of steps with branching, parallelism, retries and error handling — in JSON or YAML (Amazon States Language), and Step Functions executes it, managing the state between steps.
+**Step Functions** is a workflow orchestrator. You define a state machine in JSON using Amazon States Language, and AWS manages the sequence, retries, branching, and state between steps. Standard workflows run up to a year with exactly-once execution. Express workflows run up to five minutes for high-volume short flows at lower cost per execution.
 
-```mermaid
-flowchart LR
-  S3["S3: file uploaded"] --> L1["Lambda: validate"]
-  Cron["CloudWatch cron"] --> L2["Lambda: nightly report"]
-  API["API Gateway"] --> L3["Lambda: lightweight endpoint"]
-  SQS["SQS queue"] --> L4["Lambda: process message"]
-  subgraph SF ["Step Functions state machine"]
-    A["Validate"] --> B{"Valid?"}
-    B -->|"yes"| C["Parallel: enrich + transform"]
-    B -->|"no"| E["Notify failure"]
-    C --> D["Load to database"]
-    D --> Ret["Retry with backoff on failure"]
-  end
-```
+We used Lambda for things that didn't justify a running server. EventBridge cron rules ran nightly reports and stopped dev environments overnight — a job that runs two minutes a day doesn't justify an instance-month. S3 object-created events processed partner CSV drops when files landed in a bucket — bursty, nothing for hours then twenty files at once. DynamoDB Streams kept OpenSearch in sync when orders changed. SQS fed async work via an event source mapping. API Gateway fronted one small internal utility where ECS would have been disproportionate.
 
-**What we used Lambda for, and why in each case:**
+Step Functions came in when we had an order fulfilment flow with six steps, parallel branches, and compensating actions on failure. Without it you end up with Lambda calling Lambda calling Lambda — no visibility into where a run failed, retry logic copy-pasted in every function, and the whole chain subject to the 15-minute limit per invocation.
 
-1. **Scheduled jobs**, triggered by an EventBridge (CloudWatch Events) cron rule — nightly report generation, a daily data reconciliation, and stopping dev environments overnight. The reason: a job that runs for two minutes a day does not justify a continuously running instance. Cost went from an instance-month to a few cents.
+Step Functions gave us a visual execution graph in the console where I could see exactly which step failed and what the input/output was. Declarative retries with exponential backoff on each state — I didn't write retry loops in the Lambda code. State passed automatically between steps as JSON. Parallel and Map states for fan-out — process all line items concurrently. And direct service integrations so a step can call DynamoDB, SNS, or SQS without a Lambda in between, reducing cost and latency.
 
-2. **S3-triggered file processing.** A partner dropped CSV files into a bucket; the object-created event invoked a Lambda that validated and transformed the file and wrote records to the database. The reason: the workload is genuinely event-driven and bursty — nothing for hours, then twenty files at once. Lambda scales to that instantly, whereas a polling service would sit idle most of the day and then be a bottleneck.
-
-3. **DynamoDB Stream consumers**, keeping a search index in sync with a table.
-
-4. **Lightweight API endpoints** behind API Gateway for a small internal utility, where standing up an ECS service would have been disproportionate.
-
-5. **Operational automation** — reacting to CloudWatch alarms, tagging resources, and responding to security events.
-
-**What we used Step Functions for:**
-
-An order fulfilment workflow with about six steps, several of which could fail and needed compensating actions. The reason was that **orchestration logic does not belong inside a Lambda function**. Without Step Functions you end up with a Lambda that invokes another Lambda, which invokes another — with no visibility into where a run failed, no state between steps, retry logic hand-written in every function, and a 15-minute execution limit applying to the whole chain.
-
-With Step Functions we got:
-
-- **Visual workflow** — the console shows the execution graph with each step's status, so debugging a failed run means looking at which box is red rather than correlating logs across five functions.
-- **Built-in retry and error handling** declared per state, with exponential backoff, rather than implemented in code.
-- **State passed between steps** automatically.
-- **Long-running workflows** — Standard workflows can run for up to a year, well beyond Lambda's 15-minute limit, and can include human approval steps.
-- **Parallel and Map states** for fan-out.
-- **Direct service integrations**, so a step can call DynamoDB, SNS, ECS or another Step Function without a Lambda in between.
+Here's a simplified state machine for what we built:
 
 ```json
 {
-  "Comment": "Order fulfilment",
   "StartAt": "ValidateOrder",
   "States": {
     "ValidateOrder": {
       "Type": "Task",
-      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:validate-order",
-      "Retry": [{
-        "ErrorEquals": ["States.TaskFailed"],
-        "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0
-      }],
-      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "NotifyFailure" }],
-      "Next": "ReserveAndCharge"
+      "Resource": "arn:aws:lambda:...:function:validate-order",
+      "Next": "ProcessPayment",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "MaxAttempts": 3, "BackoffRate": 2 }]
     },
-    "ReserveAndCharge": {
-      "Type": "Parallel",
-      "Branches": [
-        { "StartAt": "ReserveInventory", "States": {
-            "ReserveInventory": { "Type": "Task", "Resource": "arn:...:reserve", "End": true } } },
-        { "StartAt": "ChargePayment", "States": {
-            "ChargePayment": { "Type": "Task", "Resource": "arn:...:charge", "End": true } } }
-      ],
-      "Catch": [{ "ErrorEquals": ["States.ALL"], "Next": "CompensateAndFail" }],
-      "Next": "ScheduleShipping"
+    "ProcessPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:...:function:process-payment",
+      "Catch": [{ "ErrorEquals": ["PaymentFailed"], "Next": "CancelOrder" }],
+      "Next": "SendConfirmation"
     },
-    "ScheduleShipping": { "Type": "Task", "Resource": "arn:...:ship", "End": true },
-    "CompensateAndFail": { "Type": "Task", "Resource": "arn:...:compensate", "Next": "NotifyFailure" },
-    "NotifyFailure": { "Type": "Task", "Resource": "arn:...:notify", "End": true }
+    "CancelOrder": { "Type": "Task", "Resource": "arn:aws:lambda:...:function:cancel-order", "End": true },
+    "SendConfirmation": { "Type": "Task", "Resource": "arn:aws:lambda:...:function:send-confirmation", "End": true }
   }
 }
 ```
 
-**The two workflow types**, worth naming: **Standard** (up to one year, exactly-once execution, full execution history, priced per state transition) and **Express** (up to five minutes, at-least-once, priced per execution and duration, far cheaper for high-volume short workflows).
+The Catch on ProcessPayment routes to CancelOrder — that's SAGA compensating transaction pattern without hand-rolling it. Operational automation was another Lambda use case — reacting to CloudWatch alarms, tagging resources, responding to security events. Always short-lived, always event-driven.
 
-**The summary I would give:** Lambda for individual event-driven units of work; Step Functions when several of those need to be coordinated with branching, retries and compensation. The key insight is that Step Functions is the answer to **SAGA orchestration** in a serverless architecture — it is a managed orchestrator, so you get the compensating-transaction pattern with visibility and retries built in rather than hand-rolled.
+Lambda for individual tasks. Step Functions when those tasks need orchestration with visibility, retries, and error handling across the workflow. If the workflow is simple — two or three sequential steps with no branching — SQS chaining or even a single Lambda might be enough. Step Functions earns its place when you need Parallel states, Choice branching, or compensating transactions.

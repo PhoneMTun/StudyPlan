@@ -1,44 +1,67 @@
-**S3 Replication** automatically and asynchronously copies objects from a source bucket to one or more destination buckets. There are two forms:
+S3 Replication automatically and asynchronously copies objects from a source bucket to one or more destination buckets. **Cross-Region Replication (CRR)** goes to a different region. **Same-Region Replication (SRR)** goes to a different bucket in the same region. Both require versioning enabled on source and destination — that's the first thing I check when replication isn't working.
 
-- **Cross-Region Replication (CRR)** — to a bucket in a different region.
-- **Same-Region Replication (SRR)** — to a different bucket in the same region.
+I'd use CRR for disaster recovery. If us-east-1 goes down, data is already in us-west-2. The objects appear at the destination in seconds to minutes, not instantly — replication is asynchronous. For DR I'd also need the application infrastructure in the second region, not just the data. CRR handles the data piece; Route 53 failover or a manual DNS change handles routing traffic.
 
-Both can be filtered by prefix or tag, can change the storage class on the destination, and can change the owning account.
+I'd use SRR for log aggregation — CloudTrail logs, ALB access logs, application logs exported from CloudWatch — into a central bucket in the same region. Or for copying production data to a test environment bucket with a lifecycle policy that expires copies after 30 days.
 
-```mermaid
-flowchart LR
-  Src[("Source bucket<br/>us-east-1<br/>versioning ON")] -->|"async replication"| Dst[("Destination bucket<br/>eu-west-1<br/>versioning ON")]
-  Src --> Rule["Replication rule:<br/>prefix, tag filter,<br/>storage class, owner"]
-  Note["Replication Time Control (RTC):<br/>99.99% within 15 minutes, with an SLA"] -.- Src
+Our compliance requirement was a seven-year audit trail that couldn't be deleted, even by an administrator. We used SRR into a separate AWS account whose bucket had Object Lock in compliance mode and a Deep Archive lifecycle policy. Immutable copy, different account so a compromised production account couldn't reach it, at Deep Archive pricing for long-term storage.
+
+Here's the replication configuration I'd actually ship:
+
+```yaml
+ReplicationConfiguration:
+  Role: !GetAtt ReplicationRole.Arn
+  Rules:
+    - Status: Enabled
+      Filter:
+        Prefix: audit/
+      Destination:
+        Bucket: !Sub arn:aws:s3:::${DestinationBucket}
+        Account: "210987654321"
+        StorageClass: DEEP_ARCHIVE
+      DeleteMarkerReplication:
+        Status: Disabled
 ```
 
-**When I would use CRR:**
+The IAM role that does the copying needs a specific set of actions. Missing any one of them looks like "replication just isn't happening" with no loud error on the source bucket:
 
-1. **Disaster recovery.** The clearest case. If a region becomes unavailable, the data is already in a second region and a standby deployment can serve from it. This is the foundation of a multi-region DR posture.
-2. **Latency for a geographically distributed user base.** A European team reading a bucket in `us-east-1` gets much better performance from a replica in `eu-west-1`. Note that CloudFront often solves this more cheaply for read-heavy content, so replication is the answer when clients need bucket-level access rather than CDN delivery.
-3. **Compliance and data residency.** A regulation requires a copy to exist in a specific jurisdiction, or requires geographic separation of backups.
-4. **Cross-account isolation for backups.** Replicating into a separate, locked-down AWS account means a compromise of the production account — or an accidental mass deletion — does not destroy the backup. Combined with Object Lock on the destination, this is a strong ransomware defence.
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "s3:GetReplicationConfiguration",
+    "s3:ListBucket",
+    "s3:GetObjectVersionForReplication",
+    "s3:GetObjectVersionAcl",
+    "s3:GetObjectVersionTagging",
+    "s3:ReplicateObject",
+    "s3:ReplicateDelete",
+    "s3:ReplicateTags"
+  ],
+  "Resource": [
+    "arn:aws:s3:::source-bucket",
+    "arn:aws:s3:::source-bucket/*",
+    "arn:aws:s3:::dest-bucket",
+    "arn:aws:s3:::dest-bucket/*"
+  ]
+}
+```
 
-**When I would use SRR:**
+The trust policy on that role allows `s3.amazonaws.com` to assume it. And if objects are KMS-encrypted, the role also needs `kms:Decrypt` on the source key and `kms:Encrypt` on the destination key. Missing KMS permissions cause silent replication failure — objects just don't appear at the destination.
 
-1. **Log and data aggregation** — replicating logs from several source buckets into one central bucket for analysis.
-2. **Production-to-test data copies**, so a test environment has realistic data without reading the production bucket.
-3. **Compliance separation within a region** — an immutable audit copy in a separate account with Object Lock, while the primary bucket remains freely writable.
-4. **Changing ownership or encryption**, for example replicating into a bucket owned by a different account or encrypted with a different KMS key.
+Constraints worth mentioning from hands-on experience. Replication is asynchronous — don't design a system that reads from the destination immediately after writing to the source. Only new objects replicate by default after you enable it. Existing objects need **S3 Batch Replication** to backfill, and that costs per object. CRR costs cross-region data transfer, which is the significant charge — roughly $0.02 per GB between US regions.
 
-**The concrete situation I would describe:**
+Replication Time Control is an optional SLO — AWS guarantees 99.9% of objects replicated within 15 minutes for an additional charge. For most use cases the default latency is fine, but for DR where minutes matter, it's worth knowing the option exists.
 
-> "Our compliance requirement was a seven-year audit trail that could not be deleted or modified, including by an administrator. We used **SRR into a separate AWS account** whose bucket had **Object Lock in compliance mode** and a Deep Archive lifecycle policy. That gave us an immutable copy, in a different account so a production compromise could not reach it, at Deep Archive pricing so seven years of retention cost very little. Separately, we used **CRR** on the primary uploads bucket into our DR region, because the recovery objective required the data to already be there rather than restored from a backup."
+```bash
+aws s3api get-bucket-replication --bucket mycompany-order-uploads-prod
+aws cloudwatch get-metric-statistics --namespace AWS/S3 \
+  --metric-name ReplicationLatency \
+  --dimensions Name=SourceBucket,Value=mycompany-order-uploads-prod \
+  --start-time 2026-08-18T00:00:00Z --end-time 2026-08-18T12:00:00Z \
+  --period 300 --statistics Average
+```
 
-**The requirements and constraints, which is where the detail is:**
+I'd alarm on `ReplicationLatency` exceeding a threshold so I know about replication problems before I need the data in the DR region.
 
-- **Versioning must be enabled on both** source and destination. This is non-negotiable and the first thing to check when replication is not working.
-- **An IAM role** is required, which S3 assumes to read the source and write the destination.
-- **It is asynchronous.** Objects appear at the destination within seconds to minutes, not instantly. If you need a stronger guarantee, **Replication Time Control (RTC)** commits to 99.99% within 15 minutes with an SLA and replication metrics, for an extra charge.
-- **Only new objects are replicated by default.** Existing objects need **S3 Batch Replication** to backfill. This surprises people.
-- **Delete markers.** By default a delete on the source is *not* propagated, which actually protects the destination copy. You can enable delete marker replication if you want mirroring, but for a backup use case leaving it off is usually correct.
-- **No chaining.** Replication is not transitive: if A replicates to B and B to C, objects from A do not reach C (unless you explicitly enable replica modification sync).
-- **Cost.** You pay for the storage twice, plus per-request charges, plus **cross-region data transfer** for CRR, which is the significant one. Using a cheaper storage class on the destination is the standard mitigation for backup copies.
-- **KMS-encrypted objects** need the replication role granted permission on both the source and destination keys, which is a common cause of silent replication failure.
-
-**The alternative worth naming:** **Multi-Region Access Points**, which give a single global endpoint that routes to the nearest replicated bucket automatically, and can fail over. That is the more polished answer for an active-active multi-region read pattern, layered on top of CRR.
+If someone asks "why not just use cross-region snapshots for RDS instead?" — that's a different mechanism for databases. S3 replication is for objects. RDS has its own cross-region read replica and snapshot copy. They solve different problems and often you'd use both in a comprehensive DR strategy.

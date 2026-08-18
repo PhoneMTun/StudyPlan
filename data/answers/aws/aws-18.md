@@ -1,57 +1,50 @@
-I would group the features, because there are many and a flat list is hard to follow.
+S3's headline feature is durability — Standard storage is designed for eleven nines, achieved by storing objects redundantly across at least three availability zones. That's why S3 is the system of record for backups, data lakes, and anything that must not be lost. I'd walk through the features we actually used on the order platform, not a catalogue dump.
 
-**1. Durability and availability.** S3 Standard is designed for **99.999999999% (eleven nines) durability** and 99.99% availability, achieved by storing objects redundantly across at least three availability zones. That durability number is the reason S3 is used as the system of record for backups and data lakes.
+**Storage classes** are where the cost saving lives.
 
-**2. Storage classes** — the feature most likely to be asked about, because it is where the cost saving is:
+**Standard** for frequently accessed data — active uploads, SPA assets, anything latency-sensitive. Highest cost per GB but no retrieval fees.
 
-| Class | Use case | Retrieval | Minimum duration |
-| --- | --- | --- | --- |
-| **Standard** | Frequently accessed | Immediate | None |
-| **Intelligent-Tiering** | **Unknown or changing patterns** — moves objects automatically | Immediate | None |
-| **Standard-IA** | Infrequent access, multi-AZ | Immediate, with a retrieval fee | 30 days |
-| **One Zone-IA** | Infrequent, **reproducible** data — one AZ only, ~20% cheaper than Standard-IA | Immediate, with a fee | 30 days |
-| **Glacier Instant Retrieval** | Archive needing immediate access | Milliseconds | 90 days |
-| **Glacier Flexible Retrieval** | Archive, rarely accessed | Minutes to 12 hours | 90 days |
-| **Glacier Deep Archive** | Long-term compliance retention; **the cheapest** | 12 to 48 hours | 180 days |
+**Intelligent-Tiering** when I don't know the access pattern. S3 monitors access and moves objects automatically between frequent and infrequent tiers. Small monitoring fee per object, but I don't have to guess. We used this for report storage where some reports get accessed weekly and others sit untouched for months.
 
-**3. Lifecycle policies** — rules that transition objects between classes or expire them by age. This is how you get the cost benefit automatically rather than manually:
+**Standard-IA** for infrequent access with a retrieval fee and a 30-day minimum storage duration. Cheaper per GB than Standard, but if I access an object I pay a retrieval charge. Backfires if the data gets accessed more often than expected.
 
-```json
-{
-  "Rules": [{
-    "Id": "archive-reports",
-    "Filter": { "Prefix": "reports/" },
-    "Status": "Enabled",
-    "Transitions": [
-      { "Days": 30,  "StorageClass": "STANDARD_IA" },
-      { "Days": 90,  "StorageClass": "GLACIER" },
-      { "Days": 365, "StorageClass": "DEEP_ARCHIVE" }
-    ],
-    "Expiration": { "Days": 2555 }
-  }]
-}
+**One Zone-IA** stores in a single AZ — cheaper but if that AZ goes down, the data is unavailable. Only for reproducible data like transcoded video copies where the source exists elsewhere.
+
+**Glacier Instant Retrieval**, **Glacier Flexible Retrieval**, and **Glacier Deep Archive** for archive with increasing retrieval delay and decreasing cost. Deep Archive is the cheapest — pennies per GB — but retrieval takes up to 48 hours. We used Deep Archive for seven-year compliance retention of audit exports.
+
+**Lifecycle policies** automate transitions. In our setup, reports moved to Standard-IA at 30 days, Glacier at 90 days, and expired at seven years. No manual intervention, no cron job — S3 handles it.
+
+```yaml
+LifecycleConfiguration:
+  Rules:
+    - Id: TierReports
+      Status: Enabled
+      Prefix: reports/
+      Transitions:
+        - { Days: 30, StorageClass: STANDARD_IA }
+        - { Days: 90, StorageClass: GLACIER }
+      Expiration:
+        Days: 2555
+    - Id: AbortMultipart
+      Status: Enabled
+      AbortIncompleteMultipartUpload:
+        DaysAfterInitiation: 7
 ```
 
-**4. Versioning.** Keeps every version of an object, so an overwrite or delete is recoverable — a delete creates a *delete marker* rather than removing data. This is the main protection against accidental deletion and against ransomware, and it pairs with **MFA Delete** for extra protection on critical buckets. Note it increases storage cost, so combine it with a lifecycle rule expiring old non-current versions.
+That abort rule is almost always forgotten. Failed multipart uploads sit there billing you.
 
-**5. Security.**
+Security features matter too. Encryption at rest with SSE-S3, SSE-KMS, or SSE-C. Bucket policies and Block Public Access enabled by default on new buckets. Presigned URLs for time-limited access without sharing credentials. Object Lock for WORM compliance — objects that literally cannot be deleted until a retention period expires, even by an administrator.
 
-- **Encryption at rest** — SSE-S3 (S3-managed keys, now on by default), SSE-KMS (your KMS key, with an audit trail and access control on the key itself), or SSE-C (you supply the key). Plus TLS in transit.
-- **Bucket policies, IAM policies and ACLs** for access control, with **Block Public Access** on by default at the account and bucket level.
-- **Presigned URLs** for time-limited access without credentials.
-- **Object Lock** for WORM (write once, read many) compliance retention, which even the root user cannot override in compliance mode.
+**Event notifications** trigger Lambda, SQS, or SNS when objects are created, deleted, or restored. That's how we did file processing — partner CSV drops into `s3://company-incoming/` triggered a Lambda to validate and load the data. The Lambda permission is `lambda:InvokeFunction` from principal `s3.amazonaws.com`, conditioned on that bucket ARN.
 
-**6. Event notifications.** S3 can trigger a **Lambda**, SQS queue or SNS topic on object creation or deletion. This is what makes S3 an event source and not just storage, and it is how we did file processing.
+Versioning keeps every version of an object, so an overwrite or delete is recoverable. Combined with MFA Delete, even a compromised admin account can't permanently destroy data.
 
-**7. Replication.** **Cross-Region Replication (CRR)** for disaster recovery and latency; **Same-Region Replication (SRR)** for log aggregation or compliance separation. Both require versioning to be enabled.
+Two consistency points I'd mention. S3 has been **strongly consistent** since December 2020 for reads after writes — older interview material describing eventual consistency is out of date. And S3 has no real folders — it's a flat key-value store where `reports/2026/q1/summary.pdf` just contains slashes in the key name. That matters when I design key schemes or use `ListObjectsV2` with a prefix.
 
-**8. Performance features.** **Multipart upload** for large objects, which also enables parallel upload and resumability; **byte-range fetches** for partial reads; **Transfer Acceleration** using CloudFront edge locations for long-distance uploads; and **S3 Select** to run SQL against a single object and retrieve only the matching rows, reducing data transfer.
+```bash
+aws s3api put-bucket-versioning --bucket mycompany-order-uploads-prod \
+  --versioning-configuration Status=Enabled
+aws s3api get-bucket-lifecycle-configuration --bucket mycompany-order-uploads-prod
+```
 
-**9. Static website hosting**, typically fronted by CloudFront for HTTPS and caching — which is how we served the Angular build.
-
-**10. Analytics and management** — Storage Lens, inventory reports, access logging, and CloudTrail data events for object-level auditing.
-
-**Two consistency and behaviour points worth knowing**, because they are common discriminators:
-
-- **S3 has been strongly consistent since December 2020** for reads after writes and after deletes. Older material describes eventual consistency for overwrites, and repeating that is a sign of out-of-date knowledge.
-- **S3 has no real folders.** It is a flat key-value store; the "folders" in the console are just prefixes in the key name. This matters when you list objects or design a key scheme.
+Replication, Object Lock, and inventory reports are the other features I'd name if they keep going. We used SRR into a locked audit account for the seven-year trail. That's a feature with a purpose, not a checkbox.

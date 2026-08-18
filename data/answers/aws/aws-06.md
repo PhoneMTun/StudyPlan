@@ -1,66 +1,53 @@
-Through an **IAM task role** attached to the ECS task definition. No credentials are stored anywhere in the container.
+I'd give an ECS task access to DynamoDB through an **IAM task role** attached to the task definition. No credentials stored anywhere in the container — that's the whole point of this question.
 
-```mermaid
-flowchart LR
-  TD["ECS Task Definition<br/>taskRoleArn: OrderServiceTaskRole"] --> Task["Running ECS Task"]
-  Task -->|"SDK calls the credentials endpoint"| Meta["ECS credentials endpoint<br/>169.254.170.2"]
-  Meta -->|"AssumeRole via the ECS agent"| STS["AWS STS"]
-  STS -->|"temporary credentials, auto-rotated"| Task
-  Task -->|"signed request with temp credentials"| DDB[("DynamoDB table")]
-  Policy["IAM policy on the role:<br/>dynamodb:PutItem, GetItem on this table"] --- STS
-```
-
-**How it works mechanically:**
-
-1. The task definition specifies a **`taskRoleArn`** — an IAM role with a policy granting the specific DynamoDB actions on the specific table.
-2. When the task starts, the ECS agent sets the environment variable `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` inside the container.
-3. The **AWS SDK's default credentials provider chain** automatically detects that variable and fetches temporary credentials from the ECS credentials endpoint at `169.254.170.2`.
-4. Those credentials are short-lived and **rotated automatically** by the SDK before expiry.
-5. Every DynamoDB call is signed with them, and IAM evaluates the role's policy.
-
-**The application code contains no credentials at all** — that is the whole point:
+When the task starts, the ECS agent sets `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, and the SDK's default credentials provider chain fetches temporary credentials from the container credentials endpoint. Those credentials are short-lived and rotated by the SDK. Every DynamoDB call is signed with them, and IAM evaluates the role's policy on each request.
 
 ```java
-@Configuration
-public class DynamoConfig {
-
-    @Bean
-    public DynamoDbClient dynamoDbClient() {
-        return DynamoDbClient.builder()
-                .region(Region.US_EAST_1)
-                .credentialsProvider(DefaultCredentialsProvider.create())  // finds the task role
-                .build();
-    }
-}
+return DynamoDbClient.builder()
+        .region(Region.US_EAST_1)
+        .credentialsProvider(DefaultCredentialsProvider.create())
+        .build();
 ```
 
-`DefaultCredentialsProvider` walks the chain — environment variables, system properties, the ECS/EKS container credentials endpoint, then the EC2 instance metadata service — so the identical code works locally with a developer's profile and in ECS with the task role, with no configuration switch.
+The application code contains no credentials. `DefaultCredentialsProvider` works locally with my developer profile and in ECS with the task role, with no configuration switch. That's the same pattern we used for every AWS service call from our Spring Boot services on the order platform.
 
-**The IAM policy**, scoped to least privilege:
+The IAM policy should be least privilege — specific actions on the exact table ARN, not `dynamodb:*` on everything. And if the service queries a Global Secondary Index, the policy needs the GSI ARN too, because each index has its own ARN. A policy on the table alone fails with AccessDenied when querying a GSI, and the error misleadingly points at DynamoDB rather than the missing index permission.
 
 ```json
 {
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Action": ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"],
-    "Resource": [
-      "arn:aws:dynamodb:us-east-1:123456789012:table/Orders",
-      "arn:aws:dynamodb:us-east-1:123456789012:table/Orders/index/*"
-    ]
-  }]
+  "Effect": "Allow",
+  "Action": [
+    "dynamodb:GetItem",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:Query"
+  ],
+  "Resource": [
+    "arn:aws:dynamodb:us-east-1:123456789012:table/Orders",
+    "arn:aws:dynamodb:us-east-1:123456789012:table/Orders/index/byStatus"
+  ]
 }
 ```
 
-Note that the action list is specific — not `dynamodb:*` — and the resource names the exact table rather than `*`. The index ARN is needed separately if you query a GSI, which is a detail that catches people out.
+That's `GetItem`, `PutItem`, `UpdateItem`, and `Query` — whatever Order Service actually does. No `Scan`, no `DeleteTable`, no access to Payment's table. In the task definition it looks like this:
 
-**The distinction to state clearly**, because it is a very common interview follow-up: **task role versus task execution role.**
+```json
+"taskRoleArn": "arn:aws:iam::123456789012:role/order-service-task",
+"executionRoleArn": "arn:aws:iam::123456789012:role/ecsTaskExecutionRole"
+```
 
-| Role | Used by | For what |
-| --- | --- | --- |
-| **Task role** (`taskRoleArn`) | **Your application code** | Calling AWS services — DynamoDB, S3, SQS, Secrets Manager |
-| **Task execution role** (`executionRoleArn`) | **The ECS agent**, before your code runs | Pulling the image from ECR, writing logs to CloudWatch, fetching secrets injected into the task definition |
+The distinction I'd state clearly because it trips people up constantly: the **task role** is what my application code uses to call AWS services like DynamoDB, S3, and Secrets Manager. The **task execution role** is what the ECS agent uses before my code even runs — pulling the image from ECR (`ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`), writing logs to CloudWatch (`logs:CreateLogStream`, `logs:PutLogEvents`), injecting secrets from Secrets Manager (`secretsmanager:GetSecretValue`). If the task can't start and the error mentions pulling the image or creating a log stream, it's the execution role. If the app starts fine and then gets `AccessDeniedException` on DynamoDB, it's the task role.
 
-Confusing the two is a classic ECS debugging problem: if the task cannot start at all and the error mentions pulling the image, it is the execution role; if the application starts and then gets `AccessDeniedException` calling DynamoDB, it is the task role.
+On our order service, the task role had `dynamodb:PutItem` and `dynamodb:GetItem` on the orders table and nothing else. Notification had a completely separate role with access to its own table and its SQS queue. Compromising one service didn't give access to another's data.
 
-**Why this design matters**, which is the point worth making: there are **no long-lived access keys** anywhere. Nothing to leak in a Git commit, nothing to rotate manually, nothing in an environment variable that could be dumped in a stack trace. Credentials are temporary and scoped to exactly what this one service needs. The equivalents are **instance profiles** on EC2 and **IRSA** (IAM Roles for Service Accounts) on EKS, and the principle is the same in all three: attach an identity to the compute, never ship a key.
+If the table uses a customer-managed KMS key for encryption, the task role also needs `kms:Decrypt` and `kms:GenerateDataKey` on that key. That failure looks like a DynamoDB permission error but it's actually KMS — wasted me an hour once.
+
+When something's AccessDenied, I don't guess. I look at CloudTrail:
+
+```bash
+aws cloudtrail lookup-events \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=PutItem \
+  --max-results 5
+```
+
+The event shows the role ARN that made the call and the resource it was denied on. That's faster than staring at the policy. IAM Policy Simulator is also useful before you deploy — I check the task role against `dynamodb:Query` on the GSI ARN so I don't find out in production.

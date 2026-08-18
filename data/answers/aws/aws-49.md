@@ -1,8 +1,4 @@
-**CloudWatch Logs** is the AWS-native centralised logging service. The model is three levels: a **log group** per application (`/ecs/order-service`), **log streams** within it (usually one per container instance or Lambda execution environment), and **log events** — the individual lines with timestamps.
-
-**Getting logs into it:**
-
-**1. From ECS — the `awslogs` log driver.** One block of configuration in the task definition, and everything the container writes to stdout and stderr is centralised. There is no agent to install:
+For logging on AWS I use CloudWatch Logs as the central place everything lands. Especially from ECS — you don't install an agent. You put the `awslogs` driver on the task definition, and everything the container writes to stdout and stderr shows up in a log group.
 
 ```json
 "logConfiguration": {
@@ -16,37 +12,24 @@
 }
 ```
 
-This requires the **task execution role** to have `logs:CreateLogStream` and `logs:PutLogEvents` — a common cause of a task starting but producing no logs.
+The thing that trips people up: the **task execution role** needs `logs:CreateLogStream` and `logs:PutLogEvents`. If that's missing, the task starts fine and produces no logs at all. I've spent time on that more than once.
 
-**2. From Lambda — automatic.** Every function gets `/aws/lambda/<function-name>` with no configuration. The execution role needs the basic logging permissions, which the managed `AWSLambdaBasicExecutionRole` policy provides.
+Lambda is easier — every function automatically gets `/aws/lambda/<function-name>`. The execution role just needs the basic logging policy, which `AWSLambdaBasicExecutionRole` already has.
 
-**3. From EC2 — the CloudWatch Agent**, configured to tail specific files.
+From EC2 you'd install the CloudWatch Agent and point it at specific files. And a lot of AWS services ship logs themselves — VPC Flow Logs, ALB access logs to S3, RDS, CloudTrail, API Gateway.
 
-**4. From AWS services directly** — VPC Flow Logs, ALB access logs (via S3), RDS logs, CloudTrail, and API Gateway access logs.
-
-**The application side, which is what actually determines whether the logs are useful.** Log **structured JSON**, not free text, so fields are queryable rather than needing regex extraction:
-
-```xml
-<appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
-    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-        <includeMdcKeyName>correlationId</includeMdcKeyName>
-        <customFields>{"service":"order-service","env":"${ENVIRONMENT}"}</customFields>
-    </encoder>
-</appender>
-```
-
-And put a **correlation id in the MDC** so every line carries it and one request can be followed across every service it touched:
+That's just getting logs *in*. Whether they're actually useful depends on what the app writes. We logged **structured JSON**, not free-text lines, so we could query fields instead of writing regex. And every line carried a **correlation id** from the MDC, so one user request could be followed across every service it touched.
 
 ```java
 MDC.put("correlationId", correlationId);
 try {
     chain.doFilter(request, response);
 } finally {
-    MDC.clear();          // essential: threads are pooled
+    MDC.clear();   // threads are pooled — forget this and ids leak across requests
 }
 ```
 
-**Querying — CloudWatch Logs Insights.** This is the part worth demonstrating, because it is what makes CloudWatch Logs usable rather than a place logs go to die:
+For querying I use CloudWatch Logs Insights. The queries I'd actually run in an incident:
 
 ```
 fields @timestamp, @message, correlationId
@@ -55,64 +38,12 @@ fields @timestamp, @message, correlationId
 | limit 100
 ```
 
-```
-# Follow one request across every service
-fields @timestamp, service, @message
-| filter correlationId = "a1b2c3d4-..."
-| sort @timestamp asc
-```
+And to follow one request across services, you query multiple log groups at once and filter on the correlation id. You can also do `stats count(*) as errors by exceptionClass` or p95 latency by endpoint. That's the part that makes CloudWatch Logs a tool rather than a dumping ground.
 
-```
-# Error counts grouped by exception type
-filter level = "ERROR"
-| stats count(*) as errors by exceptionClass
-| sort errors desc
-```
+To make it proactive, I put a **metric filter** on ERROR lines so they become a CloudWatch metric, then alarm on that. A spike pages us through SNS before anyone opens the console. During a deploy I'd also `aws logs tail /ecs/order-service --follow --filter-pattern ERROR`.
 
-```
-# p95 latency by endpoint
-filter ispresent(durationMs)
-| stats pct(durationMs, 95) as p95, count(*) as calls by path
-| sort p95 desc
-```
+A few operational habits I'd mention because they bite you later. Log groups default to **never expire**, so set retention — we kept 30 days of app logs and exported audit logs to S3 for cheaper long-term storage. Never log secrets, tokens, or PII. Ingestion is priced per GB, so leaving DEBUG on in production is a real bill, not just noise. We used `/actuator/loggers` to bump a logger during an incident and turn it back down after.
 
-Insights can query across **multiple log groups at once**, which is how you trace a request through several services in a single query.
+If you outgrow Insights, subscription filters can stream to OpenSearch, Firehose, or a SIEM. We started with CloudWatch because there's nothing to run, and only added ELK when we needed richer search and dashboards.
 
-**Turning logs into alerts — metric filters.** This is the feature that makes CloudWatch Logs proactive rather than purely forensic. A metric filter extracts a numeric metric from log lines, and you alarm on it:
-
-```yaml
-ErrorMetricFilter:
-  Type: AWS::Logs::MetricFilter
-  Properties:
-    LogGroupName: /ecs/order-service
-    FilterPattern: '{ $.level = "ERROR" }'
-    MetricTransformations:
-      - MetricNamespace: OrderService
-        MetricName: ErrorCount
-        MetricValue: "1"
-
-ErrorAlarm:
-  Type: AWS::CloudWatch::Alarm
-  Properties:
-    MetricName: ErrorCount
-    Namespace: OrderService
-    Statistic: Sum
-    Period: 300
-    Threshold: 10
-    ComparisonOperator: GreaterThanThreshold
-    AlarmActions: [ !Ref AlertTopic ]         # SNS → PagerDuty or Slack
-```
-
-**Live tailing** during a deployment or an incident:
-
-```bash
-aws logs tail /ecs/order-service --follow --since 10m --filter-pattern ERROR
-```
-
-**The operational points worth stating:**
-
-- **Set retention.** Log groups default to **never expire**, and log storage costs accumulate quietly. We used 30 days for application logs and longer for audit logs, with **export to S3** for anything needing long-term retention at a much lower cost.
-- **Never log secrets, tokens or PII**, since logs are replicated, retained and searchable by more people than the database is.
-- **Log ingestion is priced per GB**, so debug-level logging left on in production is a real cost as well as noise. Use `/actuator/loggers` to raise a level temporarily during an incident and lower it afterwards.
-- **Subscription filters** can stream logs on to Kinesis, Firehose, Lambda or OpenSearch, which is the path if you outgrow Insights or need to feed Splunk or a SIEM.
-- **CloudWatch Logs versus ELK:** CloudWatch is far simpler — nothing to run, native integration, no cluster to size — but Insights is less capable than Kibana for complex analysis and visualisation. We used both: CloudWatch for AWS and Lambda logs, ELK for rich application log analysis. If I were starting today I would begin with CloudWatch Logs and only add OpenSearch or ELK when a specific need for it appeared.
+If a task is running and the log group is empty, I check the execution role first, not the application code.

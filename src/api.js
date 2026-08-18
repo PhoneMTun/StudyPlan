@@ -21,6 +21,8 @@ export const api = {
   logout: () => fetch('/api/auth/logout', { method: 'POST' }).then(json),
   bundle: () => fetch('/api/bundle').then(json),
   saveAnswer: (sectionId, questionId, answer) => fetch(`/api/answers/${sectionId}/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) }).then(json),
+  getAnswerHistory: (sectionId, questionId) => fetch(`/api/answers/${sectionId}/${questionId}/history`).then(json),
+  restoreAnswer: (sectionId, questionId, historyId) => fetch(`/api/answers/${sectionId}/${questionId}/restore`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ historyId }) }).then(json),
   saveProgress: (progress) => fetch('/api/progress', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(progress) }).then(json),
   saveNote: (questionId, note) => fetch(`/api/notes/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) }).then(json),
 };

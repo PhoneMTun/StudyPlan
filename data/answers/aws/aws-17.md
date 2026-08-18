@@ -1,31 +1,39 @@
-**RDS** — or **Aurora**, which is the better answer if the workload justifies it.
+If I need complex inner joins in AWS, I'm reaching for a **relational database** — specifically RDS with PostgreSQL or MySQL, not DynamoDB. Complex inner joins are exactly what a relational database is built for. DynamoDB has no join operation at all — if I need to combine data from two tables, I either denormalise at write time or run two queries and join in application code.
 
-The reasoning is short and should be stated directly: **complex inner joins are exactly what a relational database is built for**, and they are exactly what NoSQL databases cannot do. DynamoDB has no join operation at all. If you need to join across entities in DynamoDB, your options are to denormalise and duplicate the data, do multiple queries and join in the application, or use a single-table design with carefully crafted composite keys — and all three are worse than a SQL `JOIN` when the requirement is genuinely relational.
+**PostgreSQL** would be my default for complex querying. Best support for window functions, CTEs, lateral joins, and JSONB for semi-structured data within a relational model. If the team already runs MySQL, that's fine too — both handle complex joins well with proper indexing.
 
-**So the choice is RDS**, with an engine picked on the specifics:
+**Aurora** is worth mentioning when the workload warrants it. MySQL and PostgreSQL compatible, so no code change, but with up to 5x throughput, up to 15 read replicas sharing the same storage layer with typically under 100ms lag, and failover in under 30 seconds. For a read-heavy application where I'm joining across tables on every request, spreading reads across replicas is the biggest practical win.
 
-- **PostgreSQL** would be my default for complex querying. It has the most sophisticated query planner of the open-source engines, and the best support for window functions, CTEs (including recursive), lateral joins, materialised views, partial and expression indexes, and rich types including JSONB. For genuinely complex analytical SQL, PostgreSQL handles it better than MySQL.
-- **MySQL** is fine and often the incumbent, and it has had CTEs and window functions since 8.0.
+The distinction I'd draw in the interview: if the joins are part of the transactional application — fetching an order with its line items and payment status — that's RDS or Aurora. If they're analytical — aggregating across millions of rows for a quarterly report — RDS is the wrong tool and the answer is **Redshift** for a data warehouse or **Athena** for ad-hoc SQL queries over files in S3.
 
-**And Aurora over plain RDS if the workload warrants it**, because it is MySQL and PostgreSQL compatible — so no code change — while giving:
+```sql
+-- Athena over S3, not RDS — that's the reporting path
+SELECT region, product_category, COUNT(*) AS orders
+FROM s3_order_export
+WHERE year = 2026
+GROUP BY region, product_category;
+```
 
-- Up to **5x MySQL and 3x PostgreSQL throughput**.
-- **Up to 15 read replicas** with replica lag typically in single-digit milliseconds, versus RDS replicas which lag more.
-- A distributed storage layer with six copies across three availability zones, auto-growing to 128 TB.
-- **Failover in under 30 seconds**, versus one to two minutes for RDS Multi-AZ.
+Athena is SQL over objects. We exported order events to S3 and let the reporting team query them without touching the transactional database. That's how you keep complex analytics off the primary.
 
-For a join-heavy read workload, the ability to spread reads across many low-lag replicas is the specific reason Aurora is the better answer.
+**Aurora Serverless v2** fits when the load is genuinely variable — dev databases that sit idle overnight, or workloads with spiky traffic where a provisioned instance would be wrong-sized most of the time.
 
-**The complete picture of AWS SQL options:**
+Even with a relational database, complex joins need care in production. I'd check query plans with `EXPLAIN ANALYZE` — a join without an index on the join column becomes a nested loop scan that gets slower as the table grows. Index the columns you're joining on. And beyond a certain complexity, a materialised view that pre-computes the join and refreshes periodically performs far better than joining five tables on every API request.
 
-| Option | When |
-| --- | --- |
-| **RDS (MySQL/PostgreSQL)** | Standard relational workloads; the straightforward answer |
-| **Aurora** | Same compatibility, better performance, faster failover, more replicas |
-| **Aurora Serverless v2** | Variable or intermittent load, where you want to scale capacity automatically |
-| **Redshift** | If the joins are *analytical* over very large datasets — a data warehouse, columnar, MPP |
-| **Athena** | Ad-hoc SQL directly over data in S3, with no server at all |
+On our platform, orders with line items and customer details were fetched with joins in the Order Service against RDS MySQL. The reporting dashboard that aggregated order counts by region and product category ran against a read replica so it didn't compete with transactional queries. We never tried to do joins in DynamoDB — that table was keyed by order ID for point lookups only.
 
-**The distinction worth drawing**, because it makes the answer more precise: if the complex joins are part of the **transactional application** — fetching an order with its line items, customer and payment — then RDS or Aurora. If they are **analytical** — aggregating across millions of rows for reporting — then RDS is the wrong tool and the answer is **Redshift**, or Athena over S3. Recognising that "complex joins" can mean either OLTP or OLAP, and that they lead to different services, is what separates a considered answer from a reflexive one.
+```java
+@Query("""
+    SELECT o FROM Order o
+    JOIN FETCH o.lineItems
+    JOIN FETCH o.customer
+    WHERE o.id = :id
+    """)
+Optional<Order> findWithLinesAndCustomer(@Param("id") Long id);
+```
 
-**One caveat I would add:** even with a relational database, complex joins need care. Query plans should be checked with `EXPLAIN`, join columns need indexes, and beyond a certain complexity a **materialised view** or a purpose-built read model (CQRS) performs far better than joining five tables on every request. Choosing RDS is the start of the answer, not the whole of it.
+That's a single round trip with `JOIN FETCH` so Hibernate doesn't N+1. The SQL is doing the join. That's the whole point of picking RDS.
+
+If someone pushed "what about doing the join in application code with two DynamoDB queries?" — it works for simple cases, but you lose atomicity, you pay for two reads instead of one, and the application code gets complex fast. Use the right database for the access pattern.
+
+Connection-wise, the ECS task never sat on the public internet to RDS. Private subnet, security group allowing 3306 only from the task security group, credentials from Secrets Manager. The task role didn't need DynamoDB-style IAM for RDS — RDS uses username/password (or IAM database auth if you turn that on). Different permission model, same principle: least privilege, nothing in Git.

@@ -1,78 +1,67 @@
-By creating a **role or policy** with the specific DynamoDB permissions and attaching it to the principal — and the distinction that matters is whether the principal is a **human** or an **application**.
+For an application, always an IAM **role** — never an access key sitting in config. I'd attach a policy to the ECS task role or the Lambda execution role that grants specific DynamoDB actions on specific table ARNs. The SDK picks up temporary credentials from the default chain. Nothing to store, nothing to rotate by hand.
 
-**For an application — an IAM role, always.** This is the answer to give first.
+I name the actions instead of `dynamodb:*`. `GetItem`, `Query`, `PutItem`, `UpdateItem` — whatever that service actually does. And I include the **index ARNs**. A policy on the table alone fails with AccessDenied when you query a GSI, because each index has its own ARN. That catches people constantly.
 
-```yaml
-OrderServiceTaskRole:
-  Type: AWS::IAM::Role
-  Properties:
-    AssumeRolePolicyDocument:
-      Statement:
-        - Effect: Allow
-          Principal: { Service: ecs-tasks.amazonaws.com }
-          Action: sts:AssumeRole
-    Policies:
-      - PolicyName: orders-table-access
-        PolicyDocument:
-          Version: "2012-10-17"
-          Statement:
-            - Effect: Allow
-              Action:
-                - dynamodb:GetItem
-                - dynamodb:PutItem
-                - dynamodb:UpdateItem
-                - dynamodb:Query
-              Resource:
-                - !GetAtt OrdersTable.Arn
-                - !Sub "${OrdersTable.Arn}/index/*"     # GSIs need their own ARN
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem"
+    ],
+    "Resource": [
+      "arn:aws:dynamodb:us-east-1:123456789012:table/Orders",
+      "arn:aws:dynamodb:us-east-1:123456789012:table/Orders/index/*"
+    ]
+  }]
+}
 ```
 
-Attach that as the `taskRoleArn` on the task definition, and the SDK picks up temporary credentials automatically. No keys anywhere.
+That's what Order Service's task role had. Notification Service had a different role on a different table. Same account, no shared policy.
 
-**For a human user** — ideally not an IAM user at all, but a permission set in **IAM Identity Center** that grants a role they assume with MFA. If it must be an IAM user, attach a policy to a **group** rather than the user, so access is managed by group membership:
+If the table is encrypted with a customer-managed KMS key, add `kms:Decrypt` and `kms:GenerateDataKey` on that key. The error still says DynamoDB. I've stared at the DynamoDB policy for twenty minutes before noticing KMS.
+
+For humans I wouldn't create an IAM user with a key. I'd use IAM Identity Center permission sets — SSO, MFA, temporary credentials, group-based access. A developer in the `Developers` group gets a permission set that includes that DynamoDB policy in the dev account, and read-only `dynamodb:GetItem` / `Query` / `Scan` in prod.
 
 ```bash
-aws iam create-group --group-name DynamoReadOnly
-aws iam put-group-policy --group-name DynamoReadOnly \
-  --policy-name orders-read --policy-document file://policy.json
-aws iam add-user-to-group --group-name DynamoReadOnly --user-name analyst.name
+aws sso login --profile dev
+aws dynamodb get-item --table-name Orders \
+  --key '{"customerId":{"S":"c-1"},"orderId":{"S":"o-1"}}' \
+  --profile dev
 ```
 
-**The details that make this a good answer rather than a generic one:**
+If it has to be an IAM user — a CI system that can't assume a role, which is rare now — attach the policy to a **group**, not the user directly. Users come and go. Groups stay.
 
-**1. The GSI ARN is separate.** A policy granting `dynamodb:Query` on the table ARN alone will fail with `AccessDenied` when querying a **global secondary index**, because a GSI has its own ARN (`table/Orders/index/byStatus`). This catches people out constantly, and mentioning it demonstrates hands-on experience.
-
-**2. Name specific actions, not `dynamodb:*`.** The read/write split is the useful boundary:
-
-| Purpose | Actions |
-| --- | --- |
-| Read-only | `GetItem`, `BatchGetItem`, `Query`, `Scan`, `DescribeTable` |
-| Read-write | the above plus `PutItem`, `UpdateItem`, `DeleteItem`, `BatchWriteItem` |
-| Streams consumer | `GetRecords`, `GetShardIterator`, `DescribeStream`, `ListStreams` |
-| Admin | `CreateTable`, `DeleteTable`, `UpdateTable` — separate from application access |
-
-Note that `Scan` is worth withholding from application roles where you can, since a full table scan is both slow and expensive.
-
-**3. Fine-grained access down to the item and attribute level**, which is the genuinely advanced part of DynamoDB IAM and worth showing:
+Fine-grained access is worth knowing. `dynamodb:LeadingKeys` in a condition can restrict a Cognito identity to rows matching their own partition key, so multi-tenant isolation is enforced by IAM, not only by application code:
 
 ```json
 {
   "Effect": "Allow",
-  "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"],
+  "Action": ["dynamodb:GetItem", "dynamodb:Query"],
   "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/Orders",
   "Condition": {
     "ForAllValues:StringEquals": {
-      "dynamodb:LeadingKeys": ["${cognito-identity.amazonaws.com:sub}"],
-      "dynamodb:Attributes": ["customerId", "orderId", "status", "total"]
+      "dynamodb:LeadingKeys": ["${cognito-identity.amazonaws.com:sub}"]
     }
   }
 }
 ```
 
-`dynamodb:LeadingKeys` restricts access to items whose **partition key matches the caller's own identity**, so a multi-tenant table can be accessed directly by clients with each user seeing only their own rows — enforced by IAM, not by application code. `dynamodb:Attributes` restricts which attributes can be read or written. This is a genuinely useful pattern for mobile and web clients using Cognito identities.
+That's identity-based row filtering. We didn't need it for internal ECS services — those roles were already scoped to one table — but it's the answer if they ask about Cognito identities hitting DynamoDB directly from a mobile app.
 
-**4. Read-only for analysts, write for the service.** Separate roles rather than one shared role, so an analyst cannot accidentally modify production data.
+I'd check the policy in the IAM Policy Simulator before deploying, and later use Access Analyzer to tighten it from actual CloudTrail activity rather than guessing up front.
 
-**5. Do not forget KMS.** If the table uses a customer-managed KMS key, the role also needs `kms:Decrypt` and `kms:GenerateDataKey` on that key. A role with perfect DynamoDB permissions still fails without it, and the error points at DynamoDB rather than KMS — a confusing failure.
+```bash
+aws iam simulate-principal-policy \
+  --policy-source-arn arn:aws:iam::123456789012:role/order-service-task \
+  --action-names dynamodb:Query dynamodb:Scan \
+  --resource-arns arn:aws:dynamodb:us-east-1:123456789012:table/Orders/index/byStatus
+```
 
-**How I would verify it**, which is a good closing note: the **IAM Policy Simulator** to test a policy before deploying, `--dry-run` where supported, **IAM Access Analyzer** to flag overly permissive policies and to generate a least-privilege policy from observed CloudTrail activity, and CloudTrail itself to confirm what the role is actually doing in practice. Writing a least-privilege policy by guessing is hard; generating one from real usage is reliable.
+If `Scan` comes back implicitDeny, good — we never granted it. If `Query` on the GSI is denied, I forgot the index ARN.
+
+On our order platform, no human and no service used long-lived keys to talk to DynamoDB. Task role for the app, Identity Center for people. That's the whole answer, with the GSI ARN as the detail that shows you've done it.

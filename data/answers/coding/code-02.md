@@ -1,4 +1,10 @@
-The task is small, so the interesting part is not making it work — it is handling loading, errors and cleanup properly, and knowing why each piece is there.
+The task is small, so the interesting part is not making it work — it's handling loading, errors, and cleanup properly, and knowing why each piece is there.
+I'd start by saying I'd fetch on mount with `useEffect` and an empty dependency array.
+I'd track three explicit states — loading, error, and data — and use `AbortController` in the cleanup function so a slow request doesn't update state after unmount.
+While typing I'd call out that `fetch` does not reject on 404 or 500 — you must check `response.ok` yourself.
+I'd also say `key={comment.id}` must be a stable id from the data, not the array index.
+If asked to improve it, my first refactor is extracting a custom hook so the component becomes purely presentational.
+The rest of this answer is the working code I'd type while saying that.
 
 ## The straightforward version
 

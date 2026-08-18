@@ -1,90 +1,42 @@
-With **AWS Step Functions**, and the reason is that the alternative — Lambdas invoking Lambdas — fails badly as soon as the workflow is non-trivial.
+For multiple Lambdas in a complex workflow, I use **Step Functions** rather than chaining invocations by hand. Chained Lambdas give me no visibility into where a run failed, hand-written retry logic copy-pasted in every function, no shared state between steps, and the 15-minute limit applying to each invocation independently.
 
-**Why not just chain Lambdas directly?** Because you end up with:
+Step Functions holds orchestration outside the functions. I'd define a state machine with Task states for Lambda invocations, Choice for branching on the result, Parallel for concurrent steps, and Map for fan-out over a collection. Retry and Catch are declared per state — Catch routing to compensation states is how I implement SAGA compensating transactions without hand-rolling them.
 
-- **No visibility.** A five-function chain that fails somewhere gives you five separate log groups to correlate. You cannot see where the run stopped.
-- **Retry logic hand-written in every function**, inconsistently.
-- **No shared state.** Each function must pass everything forward, or write to a table and re-read it.
-- **The 15-minute limit applying cumulatively** if functions invoke each other synchronously and wait — a function waiting on a function waiting on a function burns billed time at every level.
-- **No compensation.** If step four fails, nothing knows to undo steps one to three.
-- **Double billing** while a caller waits for a callee.
+Capabilities that matter in practice. Long-running workflows up to a year with **callback tokens** — a step sends a request and waits for an external system to call back, useful for "wait for warehouse confirmation before shipping." Direct service integrations so a step can call DynamoDB, SNS, or SQS without a Lambda in between — fewer moving parts, lower cost, lower latency. Visual execution history in the console shows the failing state highlighted with its input and output JSON.
 
-Step Functions solves all of that by holding the orchestration outside the functions:
-
-```mermaid
-flowchart TD
-  Start(["Start"]) --> V["Validate order"]
-  V --> C{"Choice: valid?"}
-  C -->|"no"| Fail["Notify failure"]
-  C -->|"yes"| P["Parallel"]
-  P --> R["Reserve inventory"]
-  P --> Pay["Charge payment"]
-  R --> M["Map: per line item"]
-  Pay --> M
-  M --> W["Wait for warehouse confirmation<br/>(callback token)"]
-  W --> Ship["Schedule shipping"]
-  Ship --> Done(["Success"])
-  P -.->|"any branch fails"| Comp["Compensate: refund + release"]
-  Comp --> Fail
-```
-
-**The state types that do the work**, and naming them is what shows real familiarity:
-
-| State | Purpose |
-| --- | --- |
-| **Task** | Invoke a Lambda, or call another AWS service directly |
-| **Choice** | Branch on the data — the `if` of a workflow |
-| **Parallel** | Run branches concurrently and wait for all |
-| **Map** | Fan out over an array; **Distributed Map** handles up to millions of items |
-| **Wait** | Pause for a duration or until a timestamp |
-| **Succeed / Fail** | Terminate the execution |
-| **Pass** | Transform or inject data without doing work |
-
-Plus the two mechanisms that matter most:
-
-- **`Retry`** — per state, with `IntervalSeconds`, `MaxAttempts` and `BackoffRate`, declared rather than coded.
-- **`Catch`** — route specific errors to a compensation or notification state. This is how you implement **SAGA compensating transactions** declaratively.
+Here's a simplified example of what we built for order fulfilment:
 
 ```json
 {
-  "ReserveAndCharge": {
-    "Type": "Parallel",
-    "Branches": [
-      { "StartAt": "Reserve", "States": {
-          "Reserve": { "Type": "Task", "Resource": "arn:...:reserve-inventory", "End": true } } },
-      { "StartAt": "Charge", "States": {
-          "Charge": { "Type": "Task", "Resource": "arn:...:charge-payment",
-            "Retry": [{ "ErrorEquals": ["TransientError"],
-                        "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
-            "End": true } } }
-    ],
-    "Catch": [{ "ErrorEquals": ["States.ALL"],
-                "ResultPath": "$.error",
-                "Next": "CompensateAndFail" }],
-    "Next": "ScheduleShipping"
+  "StartAt": "ValidateOrder",
+  "States": {
+    "ValidateOrder": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:...:function:validate-order",
+      "Next": "ProcessPayment",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "MaxAttempts": 3, "BackoffRate": 2 }]
+    },
+    "ProcessPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:...:function:process-payment",
+      "Catch": [{ "ErrorEquals": ["PaymentFailed"], "Next": "CancelOrder" }],
+      "Next": "FulfillParallel"
+    },
+    "FulfillParallel": {
+      "Type": "Parallel",
+      "Branches": [
+        { "StartAt": "UpdateInventory", "States": { "UpdateInventory": { "Type": "Task", "Resource": "arn:aws:lambda:...:function:update-inventory", "End": true } } },
+        { "StartAt": "SendNotification", "States": { "SendNotification": { "Type": "Task", "Resource": "arn:aws:lambda:...:function:send-notification", "End": true } } }
+      ],
+      "End": true
+    },
+    "CancelOrder": { "Type": "Task", "Resource": "arn:aws:lambda:...:function:cancel-order", "End": true }
   }
 }
 ```
 
-**The capabilities worth calling out:**
+The alternatives I'd mention. **EventBridge** for choreography — services react to events with no central coordinator. Looser coupling but less visibility into the overall flow. **SQS chaining** for simple linear pipelines — Lambda A writes to a queue, Lambda B consumes it. Works for two or three steps but gets messy beyond that. A **single larger Lambda** if the workflow is really three sequential calls with no branching — don't over-engineer.
 
-- **Long-running workflows.** Standard workflows run for up to **a year**, so a step can wait for a human approval or an external system, which Lambda's 15 minutes could never support.
-- **The callback pattern (`waitForTaskToken`).** A step pauses until an external system calls back with a token — the correct way to model "wait for the warehouse to confirm" without polling or burning compute.
-- **Direct service integrations.** A Task can call DynamoDB, SNS, SQS, ECS, Glue or another state machine without a Lambda in between, which removes glue functions entirely.
-- **Distributed Map** for large-scale fan-out over S3 objects or DynamoDB items, with concurrency control.
-- **Visual execution history.** The console shows every execution as a graph with the failing state highlighted and the input and output of each step. For debugging a complex workflow this is the single biggest advantage over chained Lambdas.
-- **Express workflows** for high-volume short orchestrations — much cheaper, at-least-once semantics, up to five minutes.
+The discipline I'd follow: keep the state machine about *flow* and the Lambdas about *logic*. Business logic in testable Java classes, not embedded in ASL JSON. Express workflows exist for high-volume short orchestrations where Standard's per-state-transition pricing gets expensive — same ASL syntax, different execution model.
 
-**The alternatives, and when I would use them:**
-
-| Approach | When |
-| --- | --- |
-| **Step Functions** | **The default** for orchestrating a multi-step workflow with branching, retries and compensation |
-| **EventBridge** | **Choreography** rather than orchestration — services react to events with no central coordinator. Looser coupling, less visibility |
-| **SQS chaining** | Simple linear pipelines with natural buffering between stages |
-| **SNS fan-out** | One event, several independent consumers, no ordering or coordination needed |
-| **A single larger Lambda** | If the "workflow" is really three sequential calls with no branching, one function is simpler and cheaper than a state machine |
-
-**The trade-offs to acknowledge**, so the answer is not a sales pitch: Standard workflows are billed **per state transition**, so a very high-volume workflow with many states can be surprisingly expensive — Express workflows exist for exactly that case. Amazon States Language is verbose, which is why I would define state machines with **CDK or SAM** rather than hand-writing JSON. And there is a genuine design temptation to put business logic into the state machine definition, where it is harder to unit test than in code — the discipline is to keep the state machine about *flow* and the Lambdas about *logic*.
-
-**The point I would end on:** Step Functions is how you implement the **SAGA orchestration** pattern serverlessly. The `Catch` blocks routing to compensation states are compensating transactions, made visible and retryable, which is exactly the hard part of distributed transactions that people otherwise hand-roll badly.
+Standard workflows are exactly-once and durable. Express workflows are at-least-once and cheaper per execution, good for thousands of short workflows per second.

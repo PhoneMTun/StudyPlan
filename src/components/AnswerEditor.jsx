@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { renderMarkdown, renderDiagrams } from '../lib/markdown';
+import AnswerHistory from './AnswerHistory';
 
 export default function AnswerEditor({ sectionId, questionId, initialAnswer, onSave, onDone }) {
   const [value, setValue] = useState(initialAnswer || '');
@@ -73,6 +74,11 @@ export default function AnswerEditor({ sectionId, questionId, initialAnswer, onS
       </p>
       <div className="flex items-center gap-1.5 mt-3.5 pt-3 border-t border-border flex-wrap">
         <span className={`text-[11.5px] min-w-[84px] text-text-faint ${saveClass}`}>{saveState}</span>
+        <AnswerHistory
+          sectionId={sectionId}
+          questionId={questionId}
+          onRestore={(answer) => { setValue(answer); commit(answer); }}
+        />
         <span className="flex-1" />
         <button
           onClick={() => { setValue(initialAnswer || ''); commit(initialAnswer || ''); }}

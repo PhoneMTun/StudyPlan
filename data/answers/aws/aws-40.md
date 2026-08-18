@@ -1,63 +1,31 @@
-**Never in the application.** Credentials belong in a managed secret store, retrieved at runtime using an IAM role — so there is no credential to store in the first place for AWS service access.
+My rule for credentials in a Spring Boot app on AWS is blunt: **never in the application code or configuration files.**
 
-The layered answer, from best to acceptable:
+For AWS service access, I use an IAM role — ECS task role, EC2 instance profile, Lambda execution role — with temporary automatically rotated credentials through `DefaultCredentialsProvider`. No access key anywhere. Nothing to leak, nothing to rotate on a schedule, nothing in Git history.
 
-**1. For AWS service access — use an IAM role and store nothing at all.** This is the most important point and the one to lead with. An ECS task role, an EC2 instance profile, an EKS service account (IRSA) or a Lambda execution role provides **temporary, automatically rotated credentials** through the SDK's default provider chain. There is no access key anywhere: nothing to leak, nothing to rotate, nothing to find in a Git history.
+For non-AWS secrets — database passwords, third-party API keys, OAuth client secrets — **AWS Secrets Manager** with automatic rotation, KMS encryption, fine-grained IAM per secret, and CloudTrail auditing of every retrieval.
 
-```java
-// Works identically on a laptop (local profile) and in ECS (task role)
-S3Client.builder().credentialsProvider(DefaultCredentialsProvider.create()).build();
-```
-
-**2. For non-AWS secrets — AWS Secrets Manager.** Database passwords, third-party API keys, JWT signing keys. Secrets Manager gives:
-
-- **Automatic rotation**, including built-in rotation for RDS credentials.
-- **Encryption at rest with KMS**, so access to the key is a separate control.
-- **Fine-grained IAM access** per secret, so a service can read only its own.
-- **CloudTrail auditing** of every retrieval, so you can see who read what.
-- **Cross-region replication** for disaster recovery.
-
-Two ways to consume it. Injected directly by ECS into the task definition, which is simplest:
+In ECS, secrets are injected into the container environment through the task definition:
 
 ```json
 "secrets": [
-  { "name": "DB_PASSWORD",
-    "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/db-abc:password::" }
+  { "name": "DB_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/order-service/db:password::" }
 ]
 ```
 
-Or resolved by Spring at startup using the task role:
+The task execution role needs `secretsmanager:GetSecretValue` on that secret ARN. The secret value never appears in the task definition JSON visible in the console — ECS resolves it at launch time.
+
+Alternatively, Spring can resolve secrets at startup:
 
 ```yaml
-spring:
-  config:
-    import: aws-secretsmanager:/prod/order-service
-  datasource:
-    password: ${db-password}
+spring.config.import: aws-secretsmanager:/prod/order-service
 ```
 
-**3. AWS Systems Manager Parameter Store** for configuration that is sensitive but does not need rotation. `SecureString` parameters are KMS-encrypted, and the standard tier is **free** — versus roughly $0.40 per secret per month for Secrets Manager. So the practical split is: Parameter Store for configuration and low-churn secrets, Secrets Manager for anything needing rotation or cross-region replication.
+That pulls all key-value pairs from the secret into the Spring environment. The ECS task role needs `secretsmanager:GetSecretValue`.
 
-**4. Kubernetes Secrets, with a caveat.** On EKS, Kubernetes Secrets are only **base64-encoded, not encrypted**, by default. They need envelope encryption with KMS enabled on the cluster, or better, the **External Secrets Operator** or Secrets Store CSI driver pulling from Secrets Manager.
+**Parameter Store** for configuration that's sensitive but doesn't need automatic rotation — API endpoint URLs, feature flags, non-rotating tokens. SecureString parameters are KMS-encrypted and the standard tier is free, versus Secrets Manager's per-secret monthly charge plus per-retrieval cost.
 
-**5. HashiCorp Vault** if you need to be cloud-agnostic or want dynamic, short-lived database credentials generated per session.
+What I never do: hard-code in source code, commit in `application.properties` or `application.yml`, bake into a Docker image as an environment variable, put in plain environment variables in a task definition where they appear in console output and `describe-tasks` API responses, or log them. A secret in a stack trace is now in CloudWatch Logs, replicated across AZs and retained for 30 days.
 
-**What you must never do**, and stating these explicitly is part of the answer:
+For local development, I use a developer IAM profile through `aws sso login` — short-lived credentials, no long-lived key. Spring's `DefaultCredentialsProvider` picks up the profile automatically. The same code runs locally and in ECS with no switch.
 
-- **Never hard-code credentials in source code.** Even in a private repository — a key in Git history is a key that must be rotated, and history is forever.
-- **Never commit them in `application.properties` or a `.env` file.**
-- **Never bake them into a Docker image.** Image layers are inspectable, and anyone who can pull the image has the secret.
-- **Never put them in plain environment variables in a task definition or CloudFormation template**, where they appear in the console, in `describe-task-definition` output, and in stack parameters.
-- **Never log them.** A secret in a stack trace or a debug log is now in your log aggregation system, replicated and retained.
-- **Never use long-lived IAM user access keys** for an application. If you absolutely must (an on-premise system, a CI runner outside AWS), rotate them on a schedule and scope them to the minimum permissions.
-
-**The practices worth adding:**
-
-- **`git-secrets` or a similar pre-commit hook**, because this mistake happens constantly and the hook is the only reliable prevention.
-- **Least privilege per service.** Each service reads only its own secrets, so a compromise of one does not expose the others.
-- **Rotation.** Secrets Manager can rotate RDS credentials automatically with a Lambda; the application picks up the new value because it resolves the secret rather than holding a static password.
-- **Cache retrieved secrets in memory** with a TTL rather than calling Secrets Manager on every request — it is an API call with latency, cost and a rate limit.
-- **If a secret leaks, rotate it immediately.** Removing the commit is not enough; assume it is compromised.
-- **Audit with CloudTrail**, and alert on unusual secret access patterns.
-
-**The one-line summary:** for AWS services, an IAM role so there is no credential at all; for everything else, Secrets Manager or Parameter Store, accessed via that role. The goal is that no human and no artifact ever holds a long-lived credential.
+IAM role for AWS services so there's no credential at all. Secrets Manager or Parameter Store for everything else, accessed through that role.

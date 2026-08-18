@@ -1,69 +1,32 @@
-**A stage** in API Gateway is a named deployment of your API — typically `dev`, `test`, `uat` and `prod`. Each stage has its own invoke URL, its own configuration, and its own snapshot of the API definition. It is how one API definition serves multiple environments.
+In API Gateway, a **stage** is a named deployment of your API — typically dev, test, or prod. The URL path includes it: `https://abc123.execute-api.us-east-1.amazonaws.com/prod/orders/42` — that `prod` segment is the stage.
 
-```
-https://abc123.execute-api.us-east-1.amazonaws.com/dev/orders/42
-https://abc123.execute-api.us-east-1.amazonaws.com/prod/orders/42
-                                                   ^^^^ the stage
-```
+Each stage has its own throttling limits, caching configuration, logging and tracing levels, WAF association, and custom domain base path mapping. A change to the API definition isn't live until I create a deployment and associate it with a stage. That's what lets me promote the same API definition through environments without duplicating the resource definitions.
 
-Each stage independently configures throttling limits, caching, logging and tracing levels, a WAF association, and a custom domain base path mapping.
+**Stage variables** are name-value pairs on a stage that act like environment config for the API. The main use is pointing the same API definition at different backends per environment:
 
-**Stage variables** are name-value pairs attached to a stage, acting like environment variables for the API configuration. Their main use is pointing the same API definition at different backends per stage:
-
-```
-Stage: dev   → stageVariables.lambdaAlias = "dev"
-Stage: prod  → stageVariables.lambdaAlias = "prod"
-```
-
-```
-# In the integration URI — resolved per stage
+```yaml
+# dev stage: lambdaAlias = "dev"
+# prod stage: lambdaAlias = "prod"
+# Integration URI:
 arn:aws:lambda:us-east-1:123456789012:function:process-order:${stageVariables.lambdaAlias}
-
-# Or for an HTTP integration
-http://${stageVariables.backendHost}/orders
 ```
 
-They are readable in a mapping template or a Lambda authoriser via `$stageVariables.name`, and in the event context. The important limitation to note: they are **not secrets** — they are plain configuration visible in the console, so credentials belong in Secrets Manager, not in a stage variable.
+The integration URI resolves to the dev or prod Lambda alias depending on which stage received the request. Works for HTTP integrations too: `http://${stageVariables.backendHost}/orders`. Stage variables are readable in mapping templates and authorisers, but they're not secrets — credentials belong in Secrets Manager, not stage variables, because they're visible in the console and API output.
 
-**Now the three ways data arrives in a request**, since the sub-questions ask about path variables and query string parameters:
+**Path variables** identify a specific resource and are part of the route. `/orders/{orderId}` captures `42` into `event.pathParameters.orderId`. In Spring that's `@PathVariable Long orderId`. A greedy `{proxy+}` captures everything below a point — how you run a whole Spring Boot app behind a single Lambda integration, forwarding all paths to one handler.
 
-| | **Path variable** | **Query string parameter** | **Stage variable** |
-| --- | --- | --- | --- |
-| Example | `/orders/{orderId}` → `/orders/42` | `/orders?status=PENDING&page=2` | Configured on the stage |
-| Set by | The **client**, as part of the URL path | The **client**, after `?` | **You**, in the stage configuration |
-| Identifies | **A specific resource** | **Filtering, sorting, pagination** | The environment |
-| Required? | Yes — part of the route | Usually optional | N/A |
-| Changes per request | Yes | Yes | **No** — fixed per stage |
+**Query string parameters** modify a collection request. `/orders?status=PENDING&page=2` lands in `event.queryStringParameters`. In Spring that's `@RequestParam String status` versus `@PathVariable` for path variables.
 
-**Path variables** identify a resource and are part of the route definition. They are captured with braces and passed through in the event:
+The REST rule I'd state: a path variable identifies a resource — `/orders/42` is one specific order. A query parameter filters or paginates a collection — `/orders?status=PENDING` is a filtered view of the collection. Putting a filter in the path or an identifier in a query string both work technically but read wrongly to other developers and make HTTP caching less clean.
 
-```
-GET /orders/{orderId}/items/{itemId}
-→ event.pathParameters = { "orderId": "42", "itemId": "7" }
-```
+Headers carry cross-cutting metadata like `Authorization`, `Content-Type`, and correlation IDs — not business parameters. API Gateway can validate required headers, map them to integration requests, and pass them through to Lambda.
 
-A **greedy path variable**, `{proxy+}`, captures everything below a point, which is how a single Lambda handles a whole subtree — the mechanism behind running a Spring Boot application on Lambda.
+**Follow-up: path variables versus query string parameters in practice.**
 
-```java
-@GetMapping("/orders/{orderId}")                    // Spring equivalent
-public OrderDto get(@PathVariable Long orderId) { }
-```
+Path variables are required to identify the resource — `/orders/42` without the ID isn't a valid request. Query parameters are optional modifiers — `/orders/42?include=lineItems` adds detail to the response. API Gateway validates path variables as part of route matching; query parameters are passed through without validation unless I configure request validators on REST API.
 
-**Query string parameters** carry optional modifiers — filtering, sorting, pagination:
+Canary deployments on a stage route a percentage of traffic to a new deployment and shift gradually — 10% to the new version, monitor error rates, increase to 50%, then 100%. Same mechanism as Lambda aliases but at the API Gateway level.
 
-```
-GET /orders?status=PENDING&sort=createdAt,desc&page=0&size=20
-→ event.queryStringParameters = { "status": "PENDING", "page": "0", "size": "20" }
-```
+Sensitive data in query strings appears in access logs, browser history, and referrer headers when users navigate away. That belongs in the request body or a header, never in the query string. API Gateway access logs will record it, and ALB access logs will too if the request passes through.
 
-```java
-@GetMapping("/orders")                              // Spring equivalent
-public Page<OrderDto> search(@RequestParam(required = false) OrderStatus status,
-                             Pageable pageable) { }
-```
-
-**The REST design rule worth stating**, because it is what an interviewer is really checking: a **path variable identifies a resource**, a **query parameter modifies a collection request**. `/orders/42` is one specific order; `/orders?status=PENDING` is a filtered view of the collection. Putting a filter in the path (`/orders/pending`) or an identifier in a query string (`/orders?id=42`) both work technically but read wrongly and make caching and routing less clean.
-
-**Two related mechanisms**, for completeness: **headers** carry cross-cutting metadata such as `Authorization`, `Content-Type` and correlation ids — not business parameters; and the **request body** carries the payload for `POST`, `PUT` and `PATCH`. A common mistake is putting sensitive data in a query string, where it appears in access logs, browser history and referrer headers — that belongs in the body or a header.
-
-**How stages fit into deployment:** a change to an API is not live until you **create a deployment and associate it with a stage**. That is what allows you to promote the same API definition through environments, and to use **canary deployments** on a stage — routing a percentage of traffic to a new deployment and shifting gradually.
+For our ECS-based APIs behind the ALB, we didn't use API Gateway stages — environment separation was different ALBs or different target groups per environment. But the path-versus-query distinction applied the same way in our Spring controllers.

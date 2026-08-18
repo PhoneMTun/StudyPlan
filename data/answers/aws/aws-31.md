@@ -1,60 +1,61 @@
-**Aurora Serverless** is a deployment configuration of Aurora where **capacity scales automatically** with load, rather than you choosing a fixed instance size. You do not provision instances; you set a minimum and maximum capacity range and AWS adjusts within it.
+Aurora Serverless is Aurora that scales capacity automatically instead of you picking a fixed instance size. Capacity is measured in **ACUs** — Aurora Capacity Units — roughly 2 GiB of memory with proportional CPU. In v2 it scales in fine-grained 0.5 ACU increments, sub-second, without dropping connections.
 
-Capacity is measured in **ACUs (Aurora Capacity Units)**, where roughly 1 ACU is 2 GiB of memory with proportional CPU and network.
+I'd use it for dev and test databases that sit idle overnight, or for workloads with genuinely spiky traffic where a provisioned instance would be wrong-sized most of the time. Intermittent workloads like internal reporting tools or seasonal peaks are the classic case. Multi-tenant SaaS where each tenant's database has a different load profile is another good fit.
 
-**v1 versus v2**, and the distinction matters because v1's reputation was poor and v2 fixed most of it:
+v2 fixed what made v1 painful. v1 had slow scaling, no read replicas, no Multi-AZ, and painful cold starts after pause. v2 supports all of that, so it's viable for production when load actually varies. Multi-AZ for high availability, read replicas for read scaling, and the same MySQL/PostgreSQL compatibility as provisioned Aurora.
 
-| | **Serverless v1** | **Serverless v2** |
-| --- | --- | --- |
-| Scaling granularity | Doubles: 2, 4, 8, 16 ACU | **Fine-grained, 0.5 ACU increments** |
-| Scaling speed | Seconds to minutes; needed a quiet moment | **Sub-second, in place, no disruption** |
-| Scale to zero | **Yes** — pauses completely when idle | Yes, on recent versions; originally minimum 0.5 ACU |
-| Cold start after pause | **Seconds of latency** — the main complaint | Minimal |
-| Read replicas | **Not supported** | **Supported**, up to 15 |
-| Multi-AZ | No | **Yes** |
-| Global Database | No | **Yes** |
-| Status | Legacy | **The one to use** |
+For steady production traffic, provisioned Aurora with a Savings Plan is cheaper. Serverless buys elasticity, not performance — you pay a premium for the ability to scale up and down. A runaway query against an unbounded max ACU produces a very large bill, so I'd treat the maximum ACU as a budget decision, not just a technical one. Set a reasonable max and alarm on ACU utilization approaching it.
 
-The headline improvement in v2 is that scaling happens **in place and in under a second**, without dropping connections, and it supports replicas and Multi-AZ — which is what made it viable for production rather than only for development.
+In CloudFormation, v2 uses `EngineMode: provisioned` with a `ServerlessV2ScalingConfiguration` — the naming is confusing, but that's the current API:
 
 ```yaml
-# CloudFormation: a Serverless v2 cluster
-Resources:
-  Cluster:
-    Type: AWS::RDS::DBCluster
-    Properties:
-      Engine: aurora-postgresql
-      EngineMode: provisioned          # v2 uses 'provisioned' with a capacity range
-      ServerlessV2ScalingConfiguration:
-        MinCapacity: 0.5
-        MaxCapacity: 16
-  Writer:
-    Type: AWS::RDS::DBInstance
-    Properties:
-      DBClusterIdentifier: !Ref Cluster
-      DBInstanceClass: db.serverless
-      Engine: aurora-postgresql
+DBCluster:
+  Type: AWS::RDS::DBCluster
+  Properties:
+    Engine: aurora-postgresql
+    EngineMode: provisioned
+    ServerlessV2ScalingConfiguration:
+      MinCapacity: 0.5
+      MaxCapacity: 16
+    MasterUsername: !Sub "{{resolve:secretsmanager:${DbSecret}:SecretString:username}}"
+    MasterUserPassword: !Sub "{{resolve:secretsmanager:${DbSecret}:SecretString:password}}"
+
+ServerlessInstance:
+  Type: AWS::RDS::DBInstance
+  Properties:
+    DBClusterIdentifier: !Ref DBCluster
+    DBInstanceClass: db.serverless
+    Engine: aurora-postgresql
 ```
 
-**When Aurora Serverless is the right choice:**
+`db.serverless` is the instance class that opts that instance into the ACU pool. JDBC is unchanged — still PostgreSQL, still a writer endpoint and a reader endpoint.
 
-1. **Development and test environments.** The clearest case. A dev database used during working hours and idle for 16 hours a day costs a fraction of a provisioned instance — and with scale-to-zero, nearly nothing overnight. This alone justifies it for most teams.
-2. **Unpredictable or spiky traffic.** A new application with unknown load, or one with sharp peaks. You avoid both over-provisioning for a peak that rarely comes and under-provisioning when it does.
-3. **Intermittent workloads** — internal tools, reporting databases, an admin application used a few times a day.
-4. **Highly variable seasonal load**, where the difference between peak and trough is large enough that a fixed size is wrong most of the time.
-5. **Multi-tenant SaaS**, where each tenant's database has a different and changing load profile.
+In our setup I'd put **RDS Proxy** in front if Lambda or many ECS tasks open connections during scale events. Rapid scaling plus many application instances makes connection management important. Proxy pools and multiplexes connections — especially with Lambda where each concurrent invocation would otherwise open its own connection and potentially exhaust the database's `max_connections`.
 
-**When to stay with provisioned Aurora:**
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "rds-db:connect"
+  ],
+  "Resource": "arn:aws:rds-db:us-east-1:123456789012:dbuser:cluster-XXXX/app_user"
+}
+```
 
-- **Steady, predictable load.** If the workload runs at a consistent level, a provisioned instance with a **Reserved Instance or Savings Plan** is meaningfully cheaper — Serverless costs more per ACU-hour than the equivalent provisioned capacity, and you are paying for the flexibility. Serverless is not a cost saving for constant load; it is a cost saving for *variable* load.
-- **You need an instance type Serverless does not offer**, or a feature not yet supported on your engine version.
-- **Very latency-sensitive workloads** where you want fully warm, fixed capacity with no scaling behaviour at all.
+That's IAM database authentication through the proxy, if we go that route. Otherwise the ECS task still gets the password from Secrets Manager. Same pattern as provisioned RDS.
 
-**The practical cautions**, which show real consideration:
+Scale-to-zero is great for dev bills — a dev database that scales to 0 ACUs overnight costs nothing for compute while idle. But a cold database at the start of a burst adds latency while it scales up. I'd keep a minimum ACU sized to baseline load in production and reserve scale-to-zero for non-prod environments.
 
-- **Set the maximum thoughtfully.** An unbounded maximum plus a runaway query or a traffic-generating bug produces a very large bill. The maximum is your cost ceiling, so treat it as a budget decision.
-- **Set the minimum with warm-up in mind.** A minimum that is too low means the database is cold when a burst arrives, and scaling — though fast in v2 — is not instantaneous. For production, a minimum sized to normal baseline load is the right approach; scale-to-zero belongs in dev.
-- **Connection handling.** Rapid scaling combined with many application instances makes connection management important; **RDS Proxy** in front of the cluster pools and multiplexes connections, which matters especially with Lambda where each concurrent invocation would otherwise open its own.
-- **It is a cost-optimisation tool, not a performance tool.** Serverless does not make queries faster; it makes capacity match demand.
+```bash
+aws rds describe-db-clusters --db-cluster-identifier order-dev \
+  --query 'DBClusters[0].ServerlessV2ScalingConfiguration'
+aws cloudwatch get-metric-statistics --namespace AWS/RDS \
+  --metric-name ServerlessDatabaseCapacity \
+  --dimensions Name=DBClusterIdentifier,Value=order-dev \
+  --start-time 2026-08-18T00:00:00Z --end-time 2026-08-18T12:00:00Z \
+  --period 300 --statistics Average
+```
 
-**The summary I would give:** Aurora Serverless v2 is the right default for non-production environments and for genuinely variable production workloads, because you stop paying for idle capacity. For steady production load, provisioned Aurora with a Savings Plan is cheaper, and the honest framing is that Serverless buys elasticity, which is only worth paying for when the load actually varies.
+If load is constant — a production API with steady traffic 24/7 — Serverless costs more per ACU-hour than a right-sized provisioned instance. You're paying for flexibility you don't need. Match the tool to the traffic pattern.
+
+On the order platform, prod stayed provisioned RDS MySQL. Dev and the reporting replica were the Serverless v2 candidates — idle all night, busy when someone actually ran a report. That's the cost story, not a performance story.

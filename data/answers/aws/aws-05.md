@@ -1,54 +1,38 @@
-Cost is a real engineering constraint, and this question rewards a structured answer rather than "use smaller instances".
+Cost is a real engineering constraint, so I'd start with **right-sizing**. Compute Optimizer and CloudWatch often show instances sitting at 5% CPU where dropping from an `m5.4xlarge` to an `m5.large` saves 75% with no performance impact. Newer Graviton ARM instances are typically 20 to 40% better price-performance, and a JVM runs on ARM with no code change — we'd just build a multi-arch image.
 
-**1. Right-size.** The most common source of waste is over-provisioning. **AWS Compute Optimizer** and CloudWatch metrics identify instances running at 5% CPU. Moving from `m5.4xlarge` to `m5.large` where the workload allows is often a 75% saving with no downside. Newer generations are also cheaper per unit of performance — `m6i` or **Graviton** (`m6g`, `m7g`) ARM instances are typically 20–40% better price-performance, and a JVM application runs on ARM with no code change.
+The biggest lever is pricing models. I'd use Savings Plans or Reserved Instances for the steady baseline — you commit to a dollar amount per hour for one or three years and get a significant discount. On-Demand for the variable middle. Spot instances for anything interruptible — batch jobs, CI runners, worker fleets that can tolerate interruption. Spot can be 70 to 90% cheaper than On-Demand.
 
-**2. Pricing models — the biggest lever.**
+I'd also turn off non-prod overnight. A dev environment running 24/7 costs the same as production but gets used eight hours a day. EventBridge cron rules that stop ASGs at 7pm and start them at 7am save roughly 65%. And use autoscaling so I'm not paying for peak capacity around the clock.
 
-| Model | Discount | Commitment | Use for |
-| --- | --- | --- | --- |
-| **On-Demand** | Baseline | None | Spiky, unpredictable, short-term |
-| **Savings Plans** | Up to **72%** | 1 or 3 years of $/hour spend | **The default for steady baseline load** — flexible across instance family and region |
-| **Reserved Instances** | Up to 72% | 1 or 3 years, specific instance | Steady load where you know the instance type; convertible RIs allow changes |
-| **Spot Instances** | Up to **90%** | None, but AWS can reclaim with 2 minutes' notice | Batch jobs, CI runners, fault-tolerant stateless workers |
-| **Dedicated Hosts** | — | — | Licensing or compliance requirements |
+```bash
+aws compute-optimizer get-ec2-instance-recommendations \
+  --instance-arns arn:aws:ec2:us-east-1:123456789012:instance/i-abc
+aws ce get-cost-and-usage \
+  --time-period Start=2026-07-01,End=2026-08-01 \
+  --granularity MONTHLY \
+  --metrics UnblendedCost \
+  --group-by Type=DIMENSION,Key=SERVICE
+```
 
-The practical pattern is: Savings Plans or RIs for the steady baseline, On-Demand for the variable middle, and Spot for anything interruptible.
-
-**3. Turn things off.** Non-production environments do not need to run overnight or at weekends. Stopping dev and test instances outside working hours is roughly a 65% saving on those environments, automated with a Lambda on a CloudWatch Events schedule or AWS Instance Scheduler.
-
-**4. Autoscaling.** Do not pay for peak capacity 24 hours a day. Scale to demand, and use scheduled scaling where the pattern is predictable.
-
-**5. Move to serverless or containers where it fits.** Lambda charges per millisecond of execution, so an endpoint used a hundred times a day costs cents rather than the price of a constantly running instance. Fargate removes idle instance capacity from the equation.
-
-**6. Eliminate the surrounding waste**, which is often larger than the instance cost itself: unattached EBS volumes, old snapshots, idle load balancers, unassociated Elastic IPs, and **NAT Gateway data processing charges** — the last one surprises people, and VPC endpoints for S3 and DynamoDB remove it. Also reduce **data transfer** costs by keeping traffic within an availability zone where possible and putting CloudFront in front of egress-heavy content.
-
-**7. Govern it.** Cost allocation tags per team and environment, AWS Budgets with alerts, Cost Explorer reviews, and Trusted Advisor recommendations. Cost that nobody owns is cost that grows.
+Compute Optimizer is the first place I look. Cost Explorer grouped by service tells me whether EC2 is even the problem — sometimes it's data transfer or idle NAT gateways.
 
 **Follow-up: what if EC2 instances are running in multiple regions?**
 
-Multi-region multiplies everything, so:
+Multi-region roughly doubles infrastructure cost, so the first question is whether I actually need it. For disaster recovery, I'd prefer pilot light or warm standby over full active-active — keep a minimal copy in the second region and scale up on failover rather than running full capacity in both. Cross-region data transfer is charged per GB, so keep replication traffic minimal. Consolidate everything under one AWS Organization for volume discounts and centralized billing.
 
-- **Question whether you need it.** Multi-region is genuinely required for disaster recovery with a tight RTO, data-residency compliance, or global latency. It is often adopted without a clear requirement, and it roughly doubles infrastructure cost while adding cross-region data transfer charges, which are not free.
-- **Use an asymmetric DR posture rather than active-active.** A **pilot light** (minimal always-on footprint, scaled up on failover) or **warm standby** (a small always-on version) costs a fraction of a full duplicate. Full active-active is the most expensive option and should be justified by a requirement, not by symmetry.
-- **Minimise cross-region traffic**, which is charged per GB. Keep chatty service-to-service calls within a region; replicate data asynchronously rather than reading across regions.
-- **Buy commitments carefully.** Savings Plans are region-flexible in the Compute variant; standard Reserved Instances are tied to a region, so an RI bought in the wrong region is wasted.
-- **Consolidate under one AWS Organization** so volume discounts and Savings Plans apply across all accounts and regions rather than being fragmented.
-- **Use CloudFront and global services** to serve users worldwide from one region's origin, which frequently removes the need for a second regional deployment entirely.
+If we did need a second region for DR on the order platform, I'd replicate RDS with a cross-region read replica, CRR the S3 buckets, and keep a small ECS service desired count in the DR region that we scale up on failover. Route 53 failover routing points DNS at the secondary ALB when the primary health check fails. That's a lot cheaper than running two full productions.
 
-**Follow-up: what if we will not use it for an extended period but want to keep the in-memory data?**
+**Follow-up: extended downtime and we want to keep in-memory data?**
 
-This is a precise technical question, and the key distinction is **stop versus hibernate versus terminate**.
+The AWS answer is **EC2 hibernation** — RAM gets written to the encrypted root EBS volume, I pay only for storage while hibernated, and processes resume on restart where they left off. But hibernation must be enabled at launch, the root volume must be encrypted, and instance types and AMI support vary. You enable it on the launch template:
 
-| Action | Instance | In-memory (RAM) data | EBS volume | Cost while off |
-| --- | --- | --- | --- | --- |
-| **Stop** | Shut down | **Lost** | Retained | EBS storage only |
-| **Hibernate** | Shut down | **Preserved** — RAM written to the root EBS volume | Retained | EBS storage only (larger, since RAM is stored) |
-| **Terminate** | Deleted | Lost | Deleted (unless `DeleteOnTermination` is false) | None |
+```yaml
+HibernationOptions:
+  Configured: true
+```
 
-**The answer is EC2 hibernation.** On hibernate, the instance's RAM contents are written to the encrypted root EBS volume and the instance is stopped. On restart, the RAM is restored, the instance ID and private IP are preserved, and processes resume where they left off — so a warmed JVM heap or an in-memory cache survives.
+The honest architectural answer for most apps is to externalise state so hibernation isn't needed. Cache in ElastiCache, sessions in Redis, files in S3, any durable data in RDS or DynamoDB. Then instances become disposable — I stop them when not needed and lose nothing important. That's the pattern we followed on ECS with Fargate, where there isn't even an instance to hibernate.
 
-You pay only for EBS storage while it is hibernated, not for compute — which is the cost saving being asked about.
+Other cost hygiene I'd mention: delete unattached EBS volumes and unused Elastic IPs — those keep billing after the instance is gone. Set S3 lifecycle policies to tier old data to IA and Glacier. Use S3 Intelligent-Tiering when access patterns are unknown. Tag everything with environment and owner so cost allocation reports actually tell you where money is going. A NAT Gateway left running in an unused AZ is a surprisingly common bill.
 
-The prerequisites are worth knowing, because hibernation has real constraints: it must be **enabled at launch** (you cannot hibernate an instance that was not launched with it), the **root volume must be EBS and encrypted**, it must be large enough to hold the whole RAM contents, RAM must be within the supported size limit, and it is supported only on specific instance families and operating systems.
-
-**The honest architectural caveat I would add:** relying on preserved in-memory state is usually a design smell. The better answer for most applications is to externalise the state — put the cache in **ElastiCache**, sessions in Redis or DynamoDB, and files in S3 — so instances become disposable and can be stopped, terminated or replaced freely. Then hibernation is unnecessary, and you also get horizontal scaling and fault tolerance for free. Hibernation is the right tool for a specific case: a long-running computation or a licensed application with expensive warm-up that genuinely cannot be externalised.
+On our order platform the biggest wins weren't fancy. We right-sized Fargate CPU and memory after looking at CloudWatch, stopped the non-prod cluster overnight, and bought a Compute Savings Plan once traffic was predictable. Spot for the report-generation workers. That mix cut compute spend without changing application code.

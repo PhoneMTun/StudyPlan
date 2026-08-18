@@ -1,76 +1,38 @@
-**`aws lambda invoke`** is the command, and the important detail is the two invocation types.
+When I deploy Lambda functions I manage them through the CLI or CloudFormation/SAM — let me walk through the commands I actually use.
 
-**Synchronous (the default)** — waits for the function to complete and returns the response:
+Synchronous invocation is the default — waits for the function to complete and returns the response:
 
 ```bash
 aws lambda invoke \
   --function-name process-order \
-  --payload '{"orderId":"12345","action":"validate"}' \
-  --cli-binary-format raw-in-base64-out \
-  response.json
-```
-
-```bash
-# Reading the payload from a file, which is what you do for anything realistic
-aws lambda invoke \
-  --function-name process-upload \
-  --payload file://events/s3-put.json \
+  --payload file://event.json \
   --cli-binary-format raw-in-base64-out \
   --log-type Tail \
-  --query 'LogResult' --output text | base64 --decode
-```
-
-Two flags worth knowing:
-
-- **`--cli-binary-format raw-in-base64-out`** is required in CLI v2 for a plain JSON payload. Without it you get a confusing base64 decoding error, and this is the single most common stumbling block with this command.
-- **`--log-type Tail`** returns the last 4 KB of the execution log base64-encoded in the response, which is how you see the log output immediately without going to CloudWatch.
-
-**Asynchronous** — queues the invocation and returns immediately with `202 Accepted`:
-
-```bash
-aws lambda invoke \
-  --function-name process-order \
-  --invocation-type Event \
-  --payload file://event.json \
   response.json
 ```
 
-The distinction matters for behaviour, not just timing: asynchronous invocations get **two automatic retries** on failure and can route failures to a dead letter queue or on-failure destination, whereas synchronous invocations are not retried by Lambda — the caller is responsible.
+`--cli-binary-format raw-in-base64-out` is required in AWS CLI v2 for plain JSON payloads. Without it you get a confusing base64 encoding error — the single most common CLI stumbling block. `--log-type Tail` returns the last 4 KB of execution log base64-encoded in the response so I see output immediately without opening CloudWatch.
 
-**`--invocation-type DryRun`** validates parameters and permissions without executing the function, which is useful for checking whether a role can invoke it.
+For async invocation, add `--invocation-type Event` — returns 202 immediately, Lambda retries twice on failure with optional DLQ routing. `--invocation-type DryRun` validates parameters and permissions without executing — useful for checking the wiring before a real invoke.
 
-**The related commands** that come up in the same work:
+The distinction matters for behaviour, not just timing. Async invocations get two automatic retries with exponential backoff. Synchronous invocations are not retried by Lambda — the caller is responsible for retry logic.
+
+Related commands I actually use day to day:
 
 ```bash
-# Inspect
 aws lambda get-function --function-name process-order
-aws lambda get-function-configuration --function-name process-order
-aws lambda list-functions --query 'Functions[].FunctionName'
-
-# Update code and configuration
-aws lambda update-function-code --function-name process-order --zip-file fileb://target/function.zip
-aws lambda update-function-configuration --function-name process-order --timeout 60 --memory-size 1024
-
-# Versions and aliases — how you do canary deployments
+aws lambda update-function-code --function-name process-order --zip-file fileb://function.zip
 aws lambda publish-version --function-name process-order
 aws lambda update-alias --function-name process-order --name prod \
-  --function-version 12 --routing-config 'AdditionalVersionWeights={11=0.9}'   # 10% to v12
-
-# Logs
-aws logs tail /aws/lambda/process-order --follow --since 10m
-
-# Invoke a specific version or alias
-aws lambda invoke --function-name process-order:prod --payload '{}' out.json
+  --routing-config '{"AdditionalVersionWeights": {"2": 0.1}}'
 ```
 
-**For local development**, the more useful tools are SAM, because they run the function in a Lambda-like container without deploying:
+That last one is a canary deployment — 10% of traffic to version 2 while 90% stays on version 1. Shift the weight gradually until version 2 carries 100%.
 
-```bash
-sam local invoke ProcessOrderFunction --event events/s3-put.json
-sam local start-api                      # runs API Gateway locally
-sam local generate-event s3 put --bucket my-bucket --key incoming/file.csv > event.json
-```
+`aws logs tail /aws/lambda/process-order --follow --since 10m` for live tailing during incidents. Invoke a specific version or alias with `process-order:prod` instead of just the function name.
 
-That last command is genuinely handy — it generates a correctly shaped event for any AWS source, which saves hand-writing the JSON structure.
+For local development, SAM is more useful than manual invoke. `sam local invoke ProcessOrderFunction -e event.json` runs the handler in a Lambda-like container. `sam local generate-event s3 put` creates correctly shaped test payloads without hand-writing the JSON — S3 events have a specific nested structure that's tedious to write manually.
 
-**A practical note worth adding:** invoking manually is fine for a smoke test, but the better testing approach is to keep the handler thin and the business logic in ordinary classes, so most testing happens through plain JUnit tests with no Lambda involved at all. Manual invocation is for verifying the *integration* — the trigger, the permissions, the environment configuration — not the logic.
+The practical note: keep the handler thin and test business logic with plain JUnit. The handler parses the event, extracts the relevant fields, and delegates to a service class. Manual CLI invoke is for verifying the integration — trigger, permissions, environment variables — not the business logic itself. Most testing should happen in ordinary unit tests with no Lambda involved.
+
+If I need to test against real AWS services from my laptop, I use a developer profile via `aws sso login` and point the SDK at the dev account. The same handler code runs locally and in Lambda with no changes.

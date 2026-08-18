@@ -1,51 +1,54 @@
-Four triggers in our system, and each existed for a specific reason.
+In our project Lambda handled background and event-driven work. The user-facing REST APIs stayed on ECS because Java cold starts of three to ten seconds were unacceptable on a latency-sensitive path. I'd walk through the actual triggers we used, because that's what the question is asking — not a list of every possible Lambda trigger.
 
-```mermaid
-flowchart LR
-  EB["EventBridge / CloudWatch Events<br/>cron schedule"] --> L1["Nightly report Lambda"]
-  S3["S3: ObjectCreated"] --> L2["File processing Lambda"]
-  DS["DynamoDB Stream"] --> L3["Search index sync Lambda"]
-  SQS["SQS queue"] --> L4["Message processing Lambda"]
-  APIGW["API Gateway"] --> L5["Internal utility API Lambda"]
-  CWA["CloudWatch Alarm → SNS"] --> L6["Operational automation Lambda"]
-```
-
-**1. EventBridge (formerly CloudWatch Events) on a cron schedule.** The most common trigger for us.
+The main triggers were **EventBridge cron rules** — nightly reports, daily reconciliation, stopping dev environments overnight. A job that runs two minutes a day doesn't justify a running Fargate task costing $9 to $15 a month. I'd configure the rule with a cron expression like `cron(0 2 * * ? *)` for 2am UTC daily and point it at the Lambda ARN.
 
 ```yaml
 NightlyReportRule:
   Type: AWS::Events::Rule
   Properties:
-    ScheduleExpression: "cron(0 2 * * ? *)"     # 02:00 UTC daily
+    ScheduleExpression: cron(0 2 * * ? *)
     Targets:
-      - Arn: !GetAtt ReportFunction.Arn
-        Id: report-target
+      - Arn: !GetAtt NightlyReportFn.Arn
+        Id: nightly-report
 ```
 
-Used for nightly report generation, a daily reconciliation job, and stopping non-production environments overnight to save cost. The reason: a job that runs for two minutes a day does not justify a running instance, and Lambda plus a cron rule replaces a whole scheduled-job service.
+The Lambda resource-based policy has to allow `events.amazonaws.com` to invoke it. Without that, the rule exists and nothing runs. That's a push trigger — EventBridge calls Lambda, Lambda does not poll EventBridge.
 
-**2. S3 object-created events.** A partner dropped CSV files into a bucket, and the upload triggered a Lambda that validated and transformed the file. The reason: it is genuinely event-driven and bursty — nothing for hours, then twenty files at once — which Lambda absorbs instantly.
+**S3 object-created events** processed partner CSV drops. Genuinely bursty — nothing for hours, then twenty files at once. Lambda scales to handle the burst and costs nothing while idle. The S3 notification filters on prefix `incoming/` and suffix `.csv` so only relevant files trigger processing.
 
-**3. DynamoDB Streams.** Item changes in the orders table triggered a Lambda that updated an OpenSearch index. The reason: it keeps derived data in sync without the writing service knowing anything about the index, and because the event *is* the write, there is no dual-write problem.
+```yaml
+NotificationConfiguration:
+  LambdaConfigurations:
+    - Event: s3:ObjectCreated:*
+      Filter:
+        S3Key:
+          Rules:
+            - { Name: prefix, Value: incoming/ }
+            - { Name: suffix, Value: .csv }
+      Function: !GetAtt ProcessCsv.Arn
+```
 
-**4. SQS.** A queue of work items consumed by a Lambda via an event source mapping, which handles polling, batching and scaling automatically.
+The bucket needs permission to invoke the function: `lambda:InvokeFunction` with principal `s3.amazonaws.com` and a source-arn condition on that bucket. Same push model as EventBridge.
 
-**Plus two we used more selectively:**
+**DynamoDB Streams** kept OpenSearch in sync when orders changed, without the Order Service knowing about the search index. No dual-write problem because the stream event *is* the write. Stream view type was `NEW_AND_OLD_IMAGES` so the consumer could compute what changed. This one is poll-based — an event source mapping, and the **execution role** needs `dynamodb:GetRecords`, `GetShardIterator`, `DescribeStream`, `ListStreams`.
 
-**5. API Gateway** for a small internal utility API, where standing up an ECS service would have been disproportionate. Our main REST APIs stayed on ECS because of cold starts.
+**SQS** fed a Lambda via an event source mapping for async work items. Lambda polls, batches up to 10 messages, and scales with queue depth automatically. I didn't write any polling code. The execution role needed `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, and `sqs:ChangeMessageVisibility`.
 
-**6. SNS from a CloudWatch alarm**, for operational automation — reacting to an alarm by, for example, clearing a stuck resource or posting enriched context to Slack.
+**API Gateway** fronted one small internal utility where standing up an ECS service would've been overkill — a few hundred invocations a day, no steady traffic. REST API, Lambda proxy integration, IAM or a Cognito authoriser.
 
-**The two invocation models**, which is the distinction worth drawing because it determines the retry behaviour:
+**CloudWatch alarms** via SNS triggered operational automation — clearing stuck resources, posting enriched context to Slack. The path is alarm → SNS topic → Lambda subscription. Push again: the Lambda permission allows `sns.amazonaws.com`.
 
-| Model | Triggers | Retry behaviour |
-| --- | --- | --- |
-| **Synchronous** | API Gateway, ALB, direct `Invoke`, Step Functions | **No automatic retry** — the caller handles failure |
-| **Asynchronous** | S3, SNS, EventBridge | **2 automatic retries**, then to a dead letter queue or on-failure destination |
-| **Poll-based (event source mapping)** | SQS, DynamoDB Streams, Kinesis, MSK | Lambda polls; retries until success or the record expires |
+The distinction interviewers probe is sync versus async versus poll-based. API Gateway and Step Functions invoke synchronously — no automatic retry, the caller handles failure. S3, SNS, and EventBridge invoke asynchronously — two automatic retries, then a DLQ or on-failure destination. SQS and DynamoDB Streams use event source mapping — Lambda polls, retries until success or the message expires.
 
-That difference matters practically: an S3-triggered function that throws will be retried twice automatically, so **it must be idempotent** — processing the same file three times must not create three sets of records. A poll-based DynamoDB Stream consumer that always fails will **block the shard** until the record expires after 24 hours, which is why `bisectBatchOnFunctionError` and an on-failure destination exist.
+That difference matters practically. An S3-triggered function that throws gets retried twice automatically, so processing the same file three times must not create three sets of records. Every handler must be idempotent. We tracked processed S3 event IDs in DynamoDB with a conditional write — a duplicate invocation was a no-op rather than duplicate work.
 
-**The important idempotency point** to state explicitly: every Lambda trigger is at-least-once, so **every Lambda handler must be idempotent**. Ours used a DynamoDB table of processed message ids with a conditional write, so a duplicate invocation was a no-op rather than duplicate work. This is the single most common Lambda correctness bug.
+A DynamoDB Stream consumer that always fails blocks the shard until the record expires after 24 hours. That's why `bisectBatchOnFunctionError` and on-failure destinations exist — to isolate poison records without blocking the entire stream.
 
-**And the choice we deliberately made:** the user-facing REST APIs stayed on ECS rather than API Gateway plus Lambda, because Java cold starts of three to ten seconds are unacceptable on a latency-sensitive path. Lambda handled the background, scheduled and event-driven work where a cold start does not matter.
+```bash
+aws lambda list-event-source-mappings --function-name search-indexer
+aws lambda get-policy --function-name process-csv
+```
+
+`list-event-source-mappings` is for SQS and streams. `get-policy` is the resource-based policy for S3, SNS, EventBridge, API Gateway. If a trigger "isn't firing," those two commands tell you which side is missing.
+
+Every trigger delivers at-least-once. Design every handler to be safe when called twice with the same input. That's not optional — it's a requirement for every Lambda trigger type we used.

@@ -1,38 +1,58 @@
-**ELB (Elastic Load Balancing)** distributes incoming traffic across multiple targets — EC2 instances, ECS tasks, Lambda functions or IP addresses — in one or more availability zones. It gives you high availability, health-based routing, TLS termination and elastic scaling behind a single endpoint.
+ELB — Elastic Load Balancing — is the service that sits in front of my targets and spreads incoming traffic across them. Those targets can be EC2 instances, ECS tasks, Lambda functions, or IP addresses, spread across availability zones. What I actually get from it is high availability, health-based routing, TLS termination, and a single stable DNS name while the things behind it come and go.
 
-**The four kinds:**
+There are four kinds, and I'd explain them by the layer they operate at, because that's how the interviewer is thinking about it.
 
-**1. Application Load Balancer (ALB) — Layer 7 (HTTP/HTTPS).** The one you use for web applications and REST APIs.
+**Application Load Balancer** is Layer 7 — HTTP and HTTPS. This is what we used on our ECS order platform. It can route on path, host header, query string, and HTTP method. It speaks HTTP/2, WebSockets, and gRPC. If I need `/api/orders/*` to go to one service and `/api/employees/*` to another, ALB is the answer. An NLB can't do that because it never looks at the HTTP layer.
 
-- Routes on HTTP content: **path** (`/api/orders/*`), **host header** (`api.example.com`), HTTP headers, query strings, and source IP.
-- Supports HTTP/2, WebSockets and gRPC.
-- Targets can be instances, IPs, **Lambda functions**, or containers.
-- Integrates with **AWS WAF**, and can perform authentication via Cognito or OIDC before the request ever reaches your application.
-- TLS termination with certificates from ACM.
+**Network Load Balancer** is Layer 4 — TCP and UDP. I'd reach for it when I need extreme throughput, ultra-low latency, or a static IP per AZ that a partner can whitelist. NLB preserves the client source IP natively. With ALB the real IP arrives in `X-Forwarded-For`, which is a detail that bites you if you forget to tell Spring Boot about forwarded headers.
 
-**2. Network Load Balancer (NLB) — Layer 4 (TCP/UDP/TLS).** For extreme performance and non-HTTP protocols.
+**Gateway Load Balancer** routes traffic transparently through third-party appliances — firewalls, IDS. Niche, but worth knowing the name so you don't freeze if they list four.
 
-- Handles **millions of requests per second** with ultra-low latency.
-- Provides a **static IP per availability zone**, and supports Elastic IPs — which is what you need when a client must whitelist a fixed IP.
-- **Preserves the client source IP** natively.
-- Supports UDP, which the ALB does not.
+**Classic Load Balancer** is the original ELB. Legacy. I'd mention it only to say migrate to ALB or NLB. No path-based routing, no modern target groups.
 
-**3. Gateway Load Balancer (GWLB) — Layer 3.** The newest type. It routes traffic transparently through a fleet of third-party virtual appliances — firewalls, intrusion detection, deep packet inspection — using the GENEVE protocol on port 6081. A security-infrastructure tool rather than an application one.
+On our setup the ALB sat in public subnets and the ECS tasks sat in private ones. The ALB's security group was the only thing allowed to reach the tasks on 8080. Health checks hit `/actuator/health`, so "healthy" meant the service could actually reach RDS, not just that the JVM process was running.
 
-**4. Classic Load Balancer (CLB) — the previous generation.** Operates at both layer 4 and layer 7 but with far fewer features and no path-based routing. **Deprecated** — AWS recommends migrating to ALB or NLB. Mention it only to say it is legacy.
+Two concepts I'd name from hands-on use. **Target groups** — that's where the health check actually lives, not on the load balancer itself. And **connection draining**, which AWS calls deregistration delay. During a rolling deploy, in-flight requests finish on the old task while new ones stop going there. Getting those two right is the difference between zero-downtime in theory and dropped requests in practice.
 
-| | ALB | NLB | GWLB | CLB |
-| --- | --- | --- | --- | --- |
-| Layer | 7 (HTTP) | 4 (TCP/UDP) | 3 | 4 and 7 |
-| Content-based routing | **Yes** | No | No | Very limited |
-| Static IP | No (DNS name) | **Yes** | — | No |
-| Performance | High | **Highest** | High | Moderate |
-| Protocols | HTTP, HTTPS, HTTP/2, gRPC, WS | TCP, UDP, TLS | IP | HTTP, HTTPS, TCP |
-| Use for | Web apps, microservices | Gaming, IoT, static IP needs | Security appliances | Legacy only |
+Listener rules map conditions to target groups. A rule says: if the path is `/api/orders/*`, forward to the order-service target group. Default action catches anything that doesn't match. Here's the kind of thing I'd put in CloudFormation:
 
-**What we used and why:** an **ALB**, because we needed path-based routing to send `/api/orders/*` to one ECS service and `/api/employees/*` to another, TLS termination with an ACM certificate, and target-group health checks polling `/actuator/health` so unhealthy tasks were removed automatically. Multi-AZ, so losing an availability zone did not take us down.
+```yaml
+HttpListener:
+  Type: AWS::ElasticLoadBalancingV2::Listener
+  Properties:
+    LoadBalancerArn: !Ref Alb
+    Port: 443
+    Protocol: HTTPS
+    Certificates:
+      - CertificateArn: !Ref AcmCert
+    DefaultActions:
+      - Type: forward
+        TargetGroupArn: !Ref DefaultTg
 
-**Two concepts worth naming**, because they show hands-on use:
+OrdersRule:
+  Type: AWS::ElasticLoadBalancingV2::ListenerRule
+  Properties:
+    ListenerArn: !Ref HttpListener
+    Priority: 10
+    Conditions:
+      - Field: path-pattern
+        Values: ["/api/orders/*"]
+    Actions:
+      - Type: forward
+        TargetGroupArn: !Ref OrderServiceTg
+```
 
-- **Target groups.** The ALB routes to a target group, and health checks are configured on the target group, not the load balancer. This is the object you actually work with.
-- **Connection draining (deregistration delay).** When a target is being removed, the ALB stops sending new requests but lets in-flight ones finish, which is what makes rolling deployments graceful rather than dropping requests.
+That HTTPS listener terminates TLS with an ACM certificate — free, auto-renewing, nothing to manage in the app. The ALB decrypts and forwards HTTP to the tasks on 8080. If I need encryption in transit all the way, I can re-encrypt to the target, but we didn't — the path from ALB to task never left the VPC.
+
+Cross-zone load balancing is on by default for ALB, so traffic spreads evenly across all targets in all AZs rather than evenly per AZ. Sticky sessions exist, but I'd avoid them. Stateless services with JWT is what we ran.
+
+A few CLI commands I'd actually use when something's wrong:
+
+```bash
+aws elbv2 describe-target-health --target-group-arn arn:aws:elasticloadbalancing:...:targetgroup/order-service/abc
+aws elbv2 describe-listeners --load-balancer-arn arn:aws:elasticloadbalancing:...:loadbalancer/app/prod-alb/xyz
+```
+
+If targets show `unhealthy`, I look at the reason code — `Target.Timeout`, `Target.FailedHealthChecks` — before I start reading application logs. Often it's the security group, the wrong port, or `/actuator/health` not being on the path I thought.
+
+ALB access logs go to S3 and tell you whether a 502 came from the ALB timing out or the target returning an error. That distinction is genuinely useful at 2am.

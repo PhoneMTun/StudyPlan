@@ -1,0 +1,17 @@
+[
+  { "id": "bh-01", "q": "Tell me about yourself.", "priority": true },
+  { "id": "bh-02", "q": "Why are you looking for a new role? / Why are you leaving your current job?", "priority": true },
+  { "id": "bh-03", "q": "Why do you want to work here? / Why this company?", "priority": true },
+  { "id": "bh-04", "q": "What is your greatest strength?", "priority": true },
+  { "id": "bh-05", "q": "What is your greatest weakness?", "priority": true },
+  { "id": "bh-06", "q": "Tell me about a conflict with a coworker or teammate.", "priority": true },
+  { "id": "bh-07", "q": "Tell me about a time you failed or made a mistake.", "priority": true },
+  { "id": "bh-08", "q": "Tell me about a time you worked under a tight deadline or pressure.", "priority": true },
+  { "id": "bh-09", "q": "Tell me about a time you disagreed with your manager or a technical decision.", "priority": true },
+  { "id": "bh-10", "q": "Tell me about a time you showed leadership (without being the official lead).", "priority": true },
+  { "id": "bh-11", "q": "Where do you see yourself in five years?", "priority": true },
+  { "id": "bh-12", "q": "Why should we hire you?", "priority": true },
+  { "id": "bh-13", "q": "Tell me about a time you went above and beyond.", "priority": true },
+  { "id": "bh-14", "q": "How do you handle stress or competing priorities?", "priority": true },
+  { "id": "bh-15", "q": "Do you have any questions for us?", "priority": true }
+]

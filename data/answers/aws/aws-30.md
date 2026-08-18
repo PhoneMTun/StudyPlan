@@ -1,50 +1,52 @@
-**Amazon Aurora** is AWS's cloud-native relational database engine, **compatible with MySQL and PostgreSQL**. Compatibility is the important word: your application, JDBC driver, ORM and SQL work unchanged — it is a drop-in replacement, not a new dialect to learn.
+Amazon Aurora is AWS's cloud-native relational database — MySQL and PostgreSQL compatible, but with a fundamentally different storage architecture underneath. Aurora separates compute from storage: database instances talk to a distributed storage layer spanning three AZs with six copies of the data. That single design decision produces most of Aurora's advantages.
 
-What makes it different from RDS running MySQL is the architecture. Aurora **separates compute from storage**: the database instances talk to a distributed, self-healing storage layer that spans three availability zones, with **six copies of your data** (two per AZ). That single design decision produces most of Aurora's advantages.
+Compared to RDS MySQL, Aurora gives up to 5x throughput on the same instance class, up to 15 read replicas sharing the same storage layer with typically under 100ms replication lag, failover in under 30 seconds versus 60 to 120 for RDS Multi-AZ, and storage that auto-grows in 10 GB increments up to 128 TB without me provisioning storage upfront.
 
-```mermaid
-flowchart TD
-  W["Writer instance"] --> SL["Distributed storage layer<br/>6 copies across 3 AZs<br/>auto-grows to 128 TB"]
-  R1["Reader 1"] --> SL
-  R2["Reader 2"] --> SL
-  R3["Reader up to 15"] --> SL
-  WE["Cluster (writer) endpoint"] --> W
-  RE["Reader endpoint · load balanced"] --> R1
-  RE --> R2
-  RE --> R3
+For a read-heavy application, spreading reads across many low-lag replicas is the single biggest practical difference. On RDS, each read replica replicates from the primary and lag can be seconds. On Aurora, replicas share the same storage volume, so lag is typically sub-100ms.
+
+Features worth naming from experience. The **reader endpoint** load-balances across replicas so my application doesn't need to know how many there are — I point read queries at the reader endpoint and Aurora distributes them. **Backtrack** on MySQL-compatible Aurora rewinds the entire cluster to a point in time in minutes without restoring from a backup — invaluable after a bad migration or accidental DELETE without a WHERE clause. **Fast database cloning** gives a copy-on-write clone of a multi-TB database in minutes for a realistic test environment, without doubling storage costs.
+
+```yaml
+OrderCluster:
+  Type: AWS::RDS::DBCluster
+  Properties:
+    Engine: aurora-mysql
+    EngineMode: provisioned
+    DatabaseName: orders
+    MasterUsername: !Sub "{{resolve:secretsmanager:${DbSecret}:SecretString:username}}"
+    MasterUserPassword: !Sub "{{resolve:secretsmanager:${DbSecret}:SecretString:password}}"
+    BackupRetentionPeriod: 7
+    StorageEncrypted: true
+
+Writer:
+  Type: AWS::RDS::DBInstance
+  Properties:
+    DBClusterIdentifier: !Ref OrderCluster
+    DBInstanceClass: db.r6g.large
+    Engine: aurora-mysql
 ```
 
-**The advantages over RDS:**
+JDBC still looks like MySQL. Writer endpoint for transactions, reader endpoint for reporting:
 
-| | RDS MySQL | Aurora MySQL |
-| --- | --- | --- |
-| Throughput | Baseline | **Up to 5x** (3x for PostgreSQL) |
-| Read replicas | Up to 5, asynchronous | **Up to 15**, sharing the same storage |
-| Replica lag | Seconds | **Typically under 100 ms** |
-| Failover | 60–120 seconds | **Under 30 seconds** |
-| Storage | Provisioned, must be resized | **Auto-grows** in 10 GB increments to 128 TB |
-| Durability | Multi-AZ standby | **6 copies across 3 AZs**, self-healing |
-| Backups | Snapshots | Continuous to S3, **point-in-time to the second** |
-| Cost | Lower per instance-hour | ~20% more per instance, plus I/O charges |
+```yaml
+spring:
+  datasource:
+    url: jdbc:mysql://${AURORA_WRITER}:3306/orders
+  replica:
+    url: jdbc:mysql://${AURORA_READER}:3306/orders
+```
 
-**Why the replicas matter most.** In RDS, a read replica has its own copy of the data and replicates asynchronously, so lag can be seconds and adding a replica means copying the dataset. Aurora replicas read from the **same shared storage volume**, so lag is typically double-digit milliseconds and a new replica is available in minutes without copying anything. For a read-heavy application, this is the single biggest practical difference — you can genuinely scale reads.
+Aurora Serverless v2 scales capacity automatically in fine-grained 0.5 ACU increments for variable workloads — dev databases, intermittent reporting tools, seasonal peaks. That's a different question, but I'd mention it so they know I know the family.
 
-**The features worth naming**, because they show more than surface knowledge:
+When I wouldn't choose Aurora: small or low-traffic workloads where the minimum instance size and per-I/O charges cost more than a small RDS instance. Engines Aurora doesn't support — Oracle, SQL Server stay on RDS. If portability off AWS matters, Aurora is AWS-only — though the wire protocol is MySQL/PostgreSQL compatible so migration is possible.
 
-- **Reader endpoint** — a single DNS name that load-balances across all replicas, so your application does not need to know how many there are.
-- **Fast automatic failover.** A replica is promoted in under 30 seconds, and because storage is shared there is no data to catch up on.
-- **Backtrack** (MySQL-compatible) — rewind the entire cluster to a point in time *in place*, in minutes, without restoring a backup. Invaluable after a bad migration or an accidental `DELETE` without a `WHERE` clause.
-- **Fast database cloning** — a copy-on-write clone of a multi-terabyte database in minutes, at almost no extra storage cost until you write. This is how you get a realistic test environment cheaply.
-- **Global Database** — replication to secondary regions with typically under one second of lag, and a promotion time of about a minute for cross-region disaster recovery.
-- **Aurora Serverless v2** — capacity that scales automatically with load.
-- **Parallel Query** — pushes analytical query processing down into the storage layer.
-- **Zero-ETL integration with Redshift** for analytics without building a pipeline.
+On our order platform we stayed on RDS MySQL because our workload was moderate and the Aurora cost premium wasn't justified. If we were scaling reads significantly or needed sub-30-second failover, Aurora would've been the next step with no application code change — same JDBC driver, same SQL dialect. That's the selling point I'd emphasise: you don't rewrite the app.
 
-**When I would *not* choose Aurora**, which is what keeps the answer balanced:
+```bash
+aws rds describe-db-clusters --db-cluster-identifier order-aurora
+aws rds failover-db-cluster --db-cluster-identifier order-aurora
+```
 
-- **Small or low-traffic workloads.** The minimum instance size and the per-I/O charges mean Aurora can cost noticeably more than a small RDS instance for a modest application. Aurora Serverless v2 narrows this gap but does not close it.
-- **You need an engine Aurora does not support** — Aurora is MySQL and PostgreSQL only, so Oracle, SQL Server and MariaDB workloads stay on RDS.
-- **Portability matters.** Aurora is AWS-only. The *compatibility* means your application code moves, but the operational features (Backtrack, cloning, Global Database) do not.
-- **I/O-heavy workloads on the standard configuration** can produce surprising I/O bills; **Aurora I/O-Optimized** is the fixed-price answer for those, and worth mentioning.
+Failover is a cluster operation, not an instance reboot. The writer endpoint DNS flips to a replica. Connection pools need to reconnect — we used a reconnect-on-failover setting in the JDBC URL so the ECS tasks recovered without a restart.
 
-**The one-line summary I would give:** Aurora is the right default for a new relational workload on AWS at any meaningful scale, because you get significantly better performance, much faster failover and far better read scaling for a modest cost premium and no code change. RDS remains the right choice for small workloads, for engines Aurora does not support, and where cost predictability matters more than performance.
+The one-line summary I'd give: Aurora is the right default for a new relational workload at meaningful scale — better performance and read scaling at a modest cost premium with zero code change because it's wire-compatible with MySQL or PostgreSQL.

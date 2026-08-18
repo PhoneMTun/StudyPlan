@@ -1,46 +1,16 @@
-Answer in two halves: what triggers it, and what it does at each stage.
+I'll answer in two halves: what triggers the pipeline, and what it actually does at each stage.
 
-**What triggers the pipeline** — four distinct triggers, and naming all four shows real familiarity:
+Four things can fire it. First, a **pull request being opened or updated** — that runs the build, unit tests and the SonarQube quality gate, but it does *not* deploy. That's the gate that stops broken code merging. Second, a **merge to `develop`** — a GitHub webhook fires, Jenkins builds, and it **auto-deploys to the dev environment**. No human in the loop. Third, a **merge to `main`** — or a release tag — builds and deploys to test, then UAT, then waits at a **manual approval gate** before production. Fourth, **scheduled and manual** — a nightly build running the full regression suite and a dependency vulnerability scan, plus the ability to trigger a deployment by hand for a hotfix.
 
-1. **A pull request being opened or updated** — runs build, unit tests and the quality gate, but does *not* deploy. This is the gate that stops broken code merging.
-2. **A merge to `develop`** — a GitHub webhook fires and the pipeline builds, then **auto-deploys to the dev environment**. No human involved.
-3. **A merge to `main`** (or a release tag) — builds and deploys to test, then UAT, then waits at a **manual approval gate** before production.
-4. **Scheduled and manual** — a nightly build running the full regression suite and dependency vulnerability scan, plus the ability to trigger a deployment manually for a hotfix.
+So the happy path is: open a PR, validation runs with no deploy, merge to `develop`, auto-deploy to DEV, automated regression against that environment, promote the same image to TEST, promote to UAT for business sign-off, a human clicks approve, then a rolling deploy to PROD. If they reject, it just stops.
 
-```mermaid
-flowchart LR
-  PR["Pull request opened"] --> Val["Build + unit tests + Sonar<br/>no deploy"]
-  Val --> Merge["Merge to develop"]
-  Merge -->|"webhook"| Auto["Auto-deploy to DEV"]
-  Auto --> Reg["Automated regression suite"]
-  Reg --> Test["Promote to TEST"]
-  Test --> UAT["Promote to UAT · business sign-off"]
-  UAT --> Gate{"Manual approval"}
-  Gate -->|"approved"| Prod["Deploy to PROD · rolling"]
-  Gate -->|"rejected"| Stop["Stop"]
-```
+Here's what each stage enforces. Checkout clones at the triggering commit. Build and unit test is `mvn clean package` with JUnit and JaCoCo — any test failure or coverage below the threshold fails the build. Code quality is SonarQube analysis; new bugs, vulnerabilities, or a coverage regression fail the gate. Security scan is an OWASP or Snyk dependency check; a new critical CVE fails it. Then the Docker multi-stage build pushes to ECR tagged by commit SHA. Deploy to dev is an ECS service update, and if the health check never passes, the pipeline fails. After that, API and end-to-end suites run against the deployed environment. We promote that same image to test and UAT with different configuration. Production waits on a human, then rolling deploy, wait for stable, and a Slack message with the result and the deployed SHA.
 
-**The stages and what each one enforces:**
+Three things I'd volunteer without being asked.
 
-| Stage | What it does | What fails the build |
-| --- | --- | --- |
-| **Checkout** | Clone at the triggering commit | — |
-| **Build & unit test** | `mvn clean package`, JUnit, JaCoCo | Any test failure; coverage below the threshold |
-| **Code quality** | SonarQube analysis and quality gate | New bugs, vulnerabilities, or coverage regression |
-| **Security scan** | Dependency vulnerability check (OWASP, Snyk) | A new critical CVE |
-| **Docker build & push** | Multi-stage build, push to ECR tagged by commit SHA | Build failure |
-| **Deploy to dev** | ECS service update | Health check never passes |
-| **Integration & regression tests** | API and end-to-end suites against the deployed environment | Any failure |
-| **Promote to test / UAT** | Same image, different configuration | — |
-| **Manual approval** | A human confirms production deployment | — |
-| **Deploy to prod** | Rolling deployment, wait for stable | Health checks fail; automatic rollback |
-| **Notify** | Slack message with the result and the deployed SHA | — |
+**One artifact, promoted.** We build the Docker image **once** and promote that identical image through dev, test, UAT and production. Only the configuration changes, injected via environment variables and secrets. Rebuilding per environment means what you tested isn't what you shipped.
 
-**The three points worth volunteering**, because they are what distinguish understanding a pipeline from having used one:
-
-**1. One artifact, promoted.** We build the Docker image **once** and promote that identical image through dev, test, UAT and production. Only the configuration changes, injected via environment variables and secrets. Rebuilding per environment means what you tested is not what you shipped.
-
-**2. Quality gates actually fail the build.** A Sonar gate that reports problems but lets the merge through is theatre. Ours aborted the pipeline:
+**Quality gates actually fail the build.** A Sonar gate that reports problems but lets the merge through is theatre. Ours aborted the pipeline:
 
 ```groovy
 stage('Quality Gate') {
@@ -52,8 +22,8 @@ stage('Quality Gate') {
 }
 ```
 
-**3. The pipeline waits and verifies.** `aws ecs wait services-stable` or `kubectl rollout status` means the pipeline fails if the deployment never becomes healthy, rather than reporting success while the service crash-loops.
+**The pipeline waits and verifies.** `aws ecs wait services-stable` — or `kubectl rollout status` if we were on Kubernetes — means the pipeline fails if the deployment never becomes healthy, rather than reporting success while the service crash-loops.
 
-**Secrets in the pipeline** come from the Jenkins credential store or, better, from the agent's IAM role — never hard-coded in the Jenkinsfile, which is in version control.
+Secrets in the pipeline come from the Jenkins credential store or, better, from the agent's IAM role — never hard-coded in the Jenkinsfile, which is in version control.
 
-**If your company used GitHub Actions or GitLab CI instead**, the structure is identical; only the syntax differs. It is worth saying that, because it shows you understand the concepts rather than one tool's DSL.
+If they used GitHub Actions or GitLab CI instead of Jenkins, I'd say the structure is identical; only the syntax differs. That shows I understand the concepts rather than one tool's DSL.

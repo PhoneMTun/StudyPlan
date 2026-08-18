@@ -1,33 +1,55 @@
-The straight answer first, then the comparison, then the reasoning.
+We deployed on **ECS with Fargate**. We were already containerised — each microservice had a Dockerfile and ran as a Spring Boot JAR inside a container — so plain EC2 would've meant managing the runtime, orchestration, and OS patching ourselves. EKS would've given us Kubernetes portability, but we didn't have dedicated K8s expertise on the team. We'd have been paying operational tax for features we weren't using.
 
-> "We used **ECS with the Fargate launch type**. The reasoning was that we were already containerised, so plain EC2 would have meant managing the container runtime, orchestration and instance patching ourselves. EKS would have given us Kubernetes, but we did not need Kubernetes portability and we did not have dedicated Kubernetes expertise on the team — so we would have been paying a real operational tax for features we were not using. ECS on Fargate gave us container orchestration with **no servers to patch and no control plane to manage**, which for a team of five developers with a shared DevOps engineer was the right trade-off."
+The three options differ mainly in how much you manage yourself, and I'd walk through that because that's the real interview question.
 
-**The three options:**
+**EC2** is the lowest level. I pick an AMI, launch instances, install Java, deploy the WAR or JAR, configure the load balancer, set up autoscaling, patch the OS. Full control, full responsibility. I'd choose this for a legacy non-containerised app or when I need a very specific instance configuration that Fargate won't give me.
 
-| | **EC2** | **ECS** | **EKS** |
-| --- | --- | --- | --- |
-| What it is | Virtual machines | AWS's own container orchestrator | Managed Kubernetes |
-| Abstraction | Lowest — you manage the OS | Container-level | Container-level, Kubernetes API |
-| Learning curve | Familiar | **Low** — a small AWS-specific concept set | **High** — the full Kubernetes model |
-| Portability | N/A | **AWS-only** (lock-in) | **Portable** — same manifests run anywhere |
-| Control plane cost | None | **Free** | ~$73/month per cluster |
-| Ecosystem | N/A | AWS-native integrations | Helm, operators, service meshes, huge ecosystem |
-| Best for | Legacy apps, custom runtimes, full OS control | AWS-committed teams wanting simplicity | Multi-cloud, Kubernetes expertise, complex needs |
+**ECS** is AWS's own container orchestrator. The concept surface is small — cluster, task definition, task, service. I define what the container looks like in a task definition, ECS schedules it, replaces failed tasks, registers them with a load balancer, and handles rolling deployments. With Fargate I don't even pick the underlying EC2 instance — AWS manages the capacity entirely.
 
-**And the launch type distinction within ECS**, which is a common follow-up:
+**EKS** is managed Kubernetes. Same container model but with the full K8s API — pods, Deployments, Services, Ingress, RBAC, Helm, operators. Portable across clouds, huge ecosystem, but a much larger learning curve plus about $73 a month per cluster before I run a single pod.
 
-- **ECS on EC2** — you run and manage the EC2 instances in the cluster. More control, better cost efficiency at steady high utilisation, and required if you need GPUs, specific instance types, or daemon-style workloads.
-- **ECS on Fargate** — serverless containers. AWS runs the infrastructure; you specify CPU and memory per task and pay per task-second. No instances to patch, scale or right-size.
+We also used Lambda for genuinely event-driven work — scheduled jobs, S3-triggered file processing, DynamoDB Stream consumers. A job that runs two minutes a day doesn't justify a running Fargate task.
 
-**Why not EC2 directly:** we would have been reinventing orchestration — deciding which instance runs which container, handling restarts, load balancer registration, and rolling deployments. That is exactly what ECS does for you.
+The framing I'd use: we picked the lowest operational complexity that met our requirements. ECS on Fargate because we were containerised, committed to AWS, and a team of five with a shared DevOps engineer couldn't afford a Kubernetes learning curve.
 
-**Why not EKS:** Kubernetes is genuinely more capable, but it brings a much larger concept surface — pods, deployments, services, ingress, RBAC, CRDs, Helm — plus node group management and cluster version upgrades. If the team already has that expertise, or you need multi-cloud portability or the Kubernetes ecosystem, it is worth it. We did not, and the honest engineering answer is to avoid adopting complexity you are not using.
+I'd choose EKS if the org was multi-cloud, had K8s skills, or needed a service mesh and advanced scheduling. I'd choose ECS on EC2 over Fargate at large steady scale where Spot or reserved EC2 is cheaper — Fargate charges a premium for not managing instances. I'd choose EC2 for anything that isn't containerised yet.
 
-**Where I would choose differently:**
+What would change my mind today: if we needed to run on-prem or on GCP alongside AWS, EKS becomes compelling because the workload definition is portable. If traffic became large and steady enough that Fargate's per-task pricing exceeded right-sized EC2, I'd move to ECS on EC2 with Spot for the worker tier.
 
-- **EKS** if the organisation is multi-cloud, has Kubernetes skills, or needs Istio, Helm charts or operators.
-- **ECS on EC2** rather than Fargate at large steady scale, where reserved or spot EC2 capacity is meaningfully cheaper than Fargate.
-- **EC2** for a legacy application that is not containerised, or one needing OS-level control.
-- **Lambda** for genuinely event-driven, short-lived, spiky workloads — we did use it for scheduled jobs and S3-triggered file processing.
+The pipeline looked the same regardless — Docker build, push to ECR, then update whatever runs the container. Here's what that looks like on ECS:
 
-The framing that makes this a strong answer is not "ECS is best" but "we picked the lowest operational complexity that met our requirements, and here is what would change my mind."
+```bash
+aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 123456789012.dkr.ecr.us-east-1.amazonaws.com
+docker build -t order-service:$GIT_SHA .
+docker tag order-service:$GIT_SHA 123456789012.dkr.ecr.us-east-1.amazonaws.com/order-service:$GIT_SHA
+docker push 123456789012.dkr.ecr.us-east-1.amazonaws.com/order-service:$GIT_SHA
+
+aws ecs register-task-definition --cli-input-json file://order-service-task.json
+aws ecs update-service --cluster prod-cluster --service order-service \
+  --task-definition order-service --force-new-deployment
+```
+
+The difference between ECS and EKS is what happens after the image is in the registry. With ECS it's a task definition update. With EKS it's a Deployment manifest and `kubectl apply` or a GitOps tool like ArgoCD. The containers themselves don't change.
+
+The task definition is the piece interviewers sometimes want to see. CPU, memory, image, port, log driver, and two IAM roles:
+
+```json
+{
+  "family": "order-service",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::123456789012:role/order-service-task",
+  "containerDefinitions": [{
+    "name": "order-service",
+    "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/order-service:abc123",
+    "portMappings": [{ "containerPort": 8080 }]
+  }]
+}
+```
+
+`executionRoleArn` is what the ECS agent uses to pull the image and write logs. `taskRoleArn` is what my Spring Boot code uses to call DynamoDB and Secrets Manager. Mixing those two up is the most common ECS IAM mistake.
+
+For a greenfield project on AWS with a Java team and no K8s experience, ECS on Fargate is where I'd start every time. You can migrate to EKS later if portability becomes a requirement — the images don't change, just the orchestration layer.

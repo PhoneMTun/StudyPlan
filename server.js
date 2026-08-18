@@ -77,7 +77,21 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (user_id, question_id)
   );
+
+  CREATE TABLE IF NOT EXISTS answer_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    section_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    saved_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_answer_history_lookup
+    ON answer_history(user_id, section_id, question_id, saved_at DESC);
 `);
+
+const HISTORY_KEEP = 50;
 
 const stmts = {
   insertUser: db.prepare('INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)'),
@@ -88,10 +102,24 @@ const stmts = {
   deleteSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
   cleanExpiredSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= datetime(\'now\')'),
 
+  getAnswer: db.prepare('SELECT content FROM answers WHERE user_id = ? AND section_id = ? AND question_id = ?'),
   upsertAnswer: db.prepare(`INSERT INTO answers (user_id, section_id, question_id, content, updated_at)
     VALUES (?, ?, ?, ?, datetime('now'))
     ON CONFLICT(user_id, section_id, question_id) DO UPDATE SET content = excluded.content, updated_at = datetime('now')`),
   getUserAnswers: db.prepare('SELECT section_id, question_id, content FROM answers WHERE user_id = ?'),
+
+  insertAnswerHistory: db.prepare(`INSERT INTO answer_history (user_id, section_id, question_id, content, saved_at)
+    VALUES (?, ?, ?, ?, datetime('now'))`),
+  getAnswerHistory: db.prepare(`SELECT id, content, saved_at FROM answer_history
+    WHERE user_id = ? AND section_id = ? AND question_id = ?
+    ORDER BY saved_at DESC LIMIT ?`),
+  getAnswerHistoryById: db.prepare(`SELECT id, content, saved_at FROM answer_history
+    WHERE id = ? AND user_id = ? AND section_id = ? AND question_id = ?`),
+  pruneAnswerHistory: db.prepare(`DELETE FROM answer_history WHERE id IN (
+    SELECT id FROM answer_history
+    WHERE user_id = ? AND section_id = ? AND question_id = ?
+    ORDER BY saved_at DESC LIMIT -1 OFFSET ?
+  )`),
 
   upsertProgress: db.prepare(`INSERT INTO progress (user_id, question_id, status, starred)
     VALUES (?, ?, ?, ?)
@@ -107,6 +135,16 @@ const stmts = {
 
 // Clean expired sessions on startup
 stmts.cleanExpiredSessions.run();
+
+function snapshotAnswerBeforeSave(userId, sectionId, questionId, nextContent) {
+  const row = stmts.getAnswer.get(userId, sectionId, questionId);
+  if (!row) return;
+  const prev = row.content.trimEnd();
+  const next = nextContent.trimEnd();
+  if (!prev || prev === next) return;
+  stmts.insertAnswerHistory.run(userId, sectionId, questionId, row.content);
+  stmts.pruneAnswerHistory.run(userId, sectionId, questionId, HISTORY_KEEP);
+}
 
 /* ==================== Helpers ==================== */
 
@@ -337,17 +375,51 @@ const server = http.createServer(async (req, res) => {
       return json(res, 401, { error: 'Not authenticated' });
     }
 
-    if (req.method === 'PUT' && segments[1] === 'answers' && segments.length === 4) {
+    if (segments[1] === 'answers' && segments.length === 4 && SLUG.test(segments[2]) && SLUG.test(segments[3])) {
+      const [, , sectionId, questionId] = segments;
+
+      if (req.method === 'PUT') {
+        const { answer = '' } = JSON.parse(await readBody(req));
+        if (typeof answer !== 'string') {
+          return json(res, 400, { error: 'answer must be a string' });
+        }
+        const trimmed = answer.trimEnd();
+        snapshotAnswerBeforeSave(user.id, sectionId, questionId, trimmed);
+        stmts.upsertAnswer.run(user.id, sectionId, questionId, trimmed);
+        return json(res, 200, { saved: true, savedAt: new Date().toISOString() });
+      }
+    }
+
+    if (req.method === 'GET' && segments[1] === 'answers' && segments.length === 5 && segments[4] === 'history') {
       const [, , sectionId, questionId] = segments;
       if (!SLUG.test(sectionId) || !SLUG.test(questionId)) {
         return json(res, 400, { error: 'Invalid section or question id' });
       }
-      const { answer = '' } = JSON.parse(await readBody(req));
-      if (typeof answer !== 'string') {
-        return json(res, 400, { error: 'answer must be a string' });
+      const history = stmts.getAnswerHistory.all(user.id, sectionId, questionId, HISTORY_KEEP);
+      return json(res, 200, {
+        history: history.map((row) => ({
+          id: row.id,
+          savedAt: row.saved_at,
+          preview: row.content.slice(0, 140).replace(/\s+/g, ' ').trim(),
+          length: row.content.length,
+        })),
+      });
+    }
+
+    if (req.method === 'POST' && segments[1] === 'answers' && segments.length === 5 && segments[4] === 'restore') {
+      const [, , sectionId, questionId] = segments;
+      if (!SLUG.test(sectionId) || !SLUG.test(questionId)) {
+        return json(res, 400, { error: 'Invalid section or question id' });
       }
-      stmts.upsertAnswer.run(user.id, sectionId, questionId, answer.trimEnd());
-      return json(res, 200, { saved: true, savedAt: new Date().toISOString() });
+      const { historyId } = JSON.parse(await readBody(req));
+      if (!Number.isInteger(historyId)) {
+        return json(res, 400, { error: 'historyId must be an integer' });
+      }
+      const row = stmts.getAnswerHistoryById.get(historyId, user.id, sectionId, questionId);
+      if (!row) return json(res, 404, { error: 'History entry not found' });
+      snapshotAnswerBeforeSave(user.id, sectionId, questionId, row.content);
+      stmts.upsertAnswer.run(user.id, sectionId, questionId, row.content.trimEnd());
+      return json(res, 200, { restored: true, answer: row.content, savedAt: new Date().toISOString() });
     }
 
     if (req.method === 'PUT' && segments[1] === 'notes' && segments.length === 3) {

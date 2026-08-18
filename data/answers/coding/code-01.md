@@ -1,8 +1,14 @@
-This is a live-coding exercise, so the order I build in matters as much as the final code. I would talk through it in this sequence: dependencies, package structure, entity, repository, DTOs, service, controller, exception handling, configuration, then demonstrate all five endpoints in Postman.
+This is a live-coding exercise, so the order I build in matters as much as the final code.
+I'd open by saying I'm building a layered REST API — controller, service, repository — with proper HTTP status codes and centralized error handling, not just making CRUD compile.
+I'd start from `start.spring.io` with Java 21, Maven, and Spring Boot 3.x, then walk through dependencies, package structure, entity, repository, DTOs, service, controller, exception handling, and configuration.
+As I paste each piece I'd narrate why — DTOs at the boundary so entities never leak into JSON, constructor injection so the service is unit-testable without Spring, and pagination on `getAll` because unbounded `findAll()` doesn't survive production.
+After the code compiles I'd demo all five endpoints in Postman, including the error paths — 404, 400 with field errors, 409 on duplicate email.
+I'd also name what I left out for time — Flyway, JWT, OpenAPI — so those omissions look deliberate.
+The rest of this answer is the working code I'd type while saying that.
 
 ## 1. The project and dependencies
 
-Generated from `start.spring.io` with Java 21, Maven, and Spring Boot 3.x.
+I'd start from `start.spring.io` with Java 21, Maven, and Spring Boot 3.x.
 
 ```xml
 <project>
@@ -84,9 +90,11 @@ Generated from `start.spring.io` with Java 21, Maven, and Spring Boot 3.x.
 </project>
 ```
 
-I would say out loud **why** each starter is there rather than just pasting it — `starter-web` for the REST layer, `starter-data-jpa` for Hibernate and the repository abstraction, `starter-validation` because Bean Validation is *not* included in `starter-web` in Boot 3 (a common gotcha), and `starter-actuator` because a container needs a health endpoint.
+As I paste this, I'd explain out loud **why** each starter is there — `starter-web` for my REST layer, `starter-data-jpa` for Hibernate and the repository abstraction, `starter-validation` because Bean Validation is *not* included in `starter-web` in Boot 3 (a common gotcha), and `starter-actuator` because a container needs a health endpoint.
 
 ## 2. Package structure — MVC layering
+
+Here's the package layout I'd set up:
 
 ```
 com.example.employeeservice
@@ -113,7 +121,7 @@ com.example.employeeservice
     └── GlobalExceptionHandler.java
 ```
 
-The point I would make explicitly: each layer talks only to the one below it. The controller knows nothing about JPA, and the repository knows nothing about HTTP. That separation is what makes the service unit-testable without a web context or a database.
+The point I'd make explicit: each layer talks only to the one below it. My controller knows nothing about JPA, and my repository knows nothing about HTTP. That separation is what makes the service unit-testable without a web context or a database.
 
 ```mermaid
 flowchart LR
@@ -126,6 +134,8 @@ flowchart LR
 ```
 
 ## 3. The entity
+
+Next I'd define the entity:
 
 ```java
 package com.example.employeeservice.domain;
@@ -190,7 +200,7 @@ public class Employee {
 }
 ```
 
-Three choices I would justify while typing: **`BigDecimal` for salary**, because `double` cannot represent decimal money exactly; **`EnumType.STRING`**, because `ORDINAL` stores an integer index and silently corrupts data if anyone reorders the enum; and a **unique constraint on email at the database level**, not just a validation annotation, because validation can be bypassed and only the database can actually guarantee uniqueness under concurrency.
+While I'm typing this, I'd call out three choices: **`BigDecimal` for salary**, because `double` can't represent decimal money exactly; **`EnumType.STRING`**, because `ORDINAL` stores an integer index and silently corrupts data if anyone reorders the enum; and a **unique constraint on email at the database level**, not just a validation annotation, because validation can be bypassed and only the database can actually guarantee uniqueness under concurrency.
 
 ## 4. The repository
 
@@ -229,7 +239,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
 }
 ```
 
-Worth noting out loud: I write **no implementation class**. Spring Data creates a proxy at runtime and derives the query from the method name. `@Repository` is technically optional on a `JpaRepository` interface, but I keep it for clarity and it makes the layer's intent explicit.
+Worth noting out loud: I write **no implementation class**. Spring Data creates a proxy at runtime and derives the query from the method name. `@Repository` is technically optional on a `JpaRepository` interface, but I keep it for clarity — it makes the layer's intent explicit.
 
 ## 5. DTOs — and why they matter
 
@@ -289,13 +299,13 @@ public record EmployeeResponse(
 ) {}
 ```
 
-**Why not just return the entity?** This is the design question an interviewer is most likely to probe, so I would volunteer the reasoning:
+**Why not just return the entity?** This is the design question an interviewer is most likely to probe, so I'd volunteer my reasoning:
 
-1. **The API contract decouples from the schema.** Renaming a column does not break clients.
-2. **No accidental exposure.** An entity may hold a password hash, an internal flag, or an audit field; a DTO exposes exactly what you choose.
-3. **No lazy-loading serialisation problems.** Serialising an entity with a lazy association triggers `LazyInitializationException` or, worse, an unbounded object graph. This is one of the most common real-world Spring Boot bugs.
+1. **The API contract decouples from the schema.** Renaming a column doesn't break clients.
+2. **No accidental exposure.** An entity may hold a password hash, an internal flag, or an audit field; a DTO exposes exactly what I choose.
+3. **No lazy-loading serialisation problems.** Serialising an entity with a lazy association triggers `LazyInitializationException` or, worse, an unbounded object graph. This is one of the most common real-world Spring Boot bugs I've seen.
 4. **Validation belongs on input, not on the persistence model.**
-5. **A client cannot set fields it should not** — `id`, `createdAt`, or `status` on creation.
+5. **A client can't set fields it shouldn't** — `id`, `createdAt`, or `status` on creation.
 
 ## 6. The mapper
 
@@ -441,11 +451,11 @@ public class EmployeeServiceImpl implements EmployeeService {
 }
 ```
 
-Four things I would say aloud here, because they are exactly what separates a competent answer from a copy-paste one:
+Four things I'd say aloud here, because they're exactly what separates a competent answer from a copy-paste one:
 
-- **Constructor injection via `@RequiredArgsConstructor`**, not field `@Autowired`. It makes dependencies final, guarantees a fully constructed object, and lets you instantiate the class in a plain unit test with no Spring context.
+- **Constructor injection via `@RequiredArgsConstructor`**, not field `@Autowired`. It makes my dependencies final, guarantees a fully constructed object, and lets me instantiate the class in a plain unit test with no Spring context.
 - **`@Transactional(readOnly = true)` at class level** with writes overriding it. `readOnly` lets Hibernate skip dirty checking and lets the driver hint the database, and it prevents accidental writes in a read path.
-- **The update needs no `save()` call.** Inside a transaction the entity from `findById` is *managed*, so mutating it is enough — Hibernate's dirty check issues the UPDATE at commit. Explaining that demonstrates you actually understand the persistence context rather than treating JPA as a black box.
+- **The update needs no `save()` call.** Inside a transaction the entity from `findById` is *managed*, so mutating it is enough — Hibernate's dirty check issues the UPDATE at commit. Explaining that shows I actually understand the persistence context rather than treating JPA as a black box.
 - **Uniqueness is checked in the service *and* enforced by the database.** The check gives a clean 409 response; the constraint is the real guarantee under concurrent requests.
 
 ## 8. The controller
@@ -518,19 +528,11 @@ public class EmployeeController {
 }
 ```
 
-**The REST design decisions worth narrating**, because this is where interviewers judge whether you have designed an API before:
+**The REST design decisions I'd narrate**, because this is where interviewers judge whether I've designed an API before.
 
-| Decision | Reason |
-| --- | --- |
-| **`/api/v1/employees`** — plural noun, no verb | The URI names a resource; the HTTP method is the verb. Not `/getEmployee` |
-| **`ResponseEntity<T>`** everywhere | Explicit control over status code, headers and body |
-| **201 + `Location` header** on create | The correct status for resource creation, and the header tells the client where it lives |
-| **204 No Content** on delete | There is nothing meaningful to return |
-| **`@Valid`** on the request body | Triggers Bean Validation before any business logic runs |
-| **Paginated `getAll`** | 50,000 employees in one response is an outage waiting to happen |
-| **No try/catch in the controller** | Exceptions are handled centrally by `@RestControllerAdvice` |
+The URI is `/api/v1/employees` — a plural noun, no verb. The URI names a resource; the HTTP method is the verb. Not `/getEmployee`. I return `ResponseEntity<T>` everywhere so I have explicit control over status code, headers and body. Create is 201 with a `Location` header, because that's the correct status for resource creation and the header tells the client where it lives. Delete is 204 No Content — there is nothing meaningful to return. `@Valid` on the request body triggers Bean Validation before any business logic runs. `getAll` is paginated, because 50,000 employees in one response is an outage waiting to happen. And there is no try/catch in the controller — exceptions are handled centrally by `@RestControllerAdvice`.
 
-The last point is one I would emphasise: a controller cluttered with try/catch is a smell. Throw meaningful exceptions from the service and translate them in one place.
+That last point is one I'd emphasise: a controller cluttered with try/catch is a smell. I throw meaningful exceptions from the service and translate them in one place.
 
 ## 9. Exception handling
 
@@ -708,7 +710,7 @@ spring:
     show-sql: false
 ```
 
-I would flag two production points here: **`ddl-auto` must never be `create-drop` or `update` in production** — schema changes belong in Flyway or Liquibase migrations that are versioned and reviewable. And **`open-in-view: false`**, because the default `true` keeps a database connection open for the entire request to allow lazy loading in the view layer, which exhausts the connection pool under load. It defaults to on and Spring Boot logs a warning about it.
+I'd flag two production points here: **`ddl-auto` must never be `create-drop` or `update` in production** — schema changes belong in Flyway or Liquibase migrations that are versioned and reviewable. And **`open-in-view: false`**, because the default `true` keeps a database connection open for the entire request to allow lazy loading in the view layer, which exhausts the connection pool under load. It defaults to on and Spring Boot logs a warning about it.
 
 **MongoDB, if the exercise asks for it** — the code changes less than people expect:
 
@@ -759,7 +761,7 @@ public interface EmployeeRepository extends MongoRepository<Employee, String> {
 }
 ```
 
-The observation worth making: **the service and controller layers are untouched.** Swapping `JpaRepository` for `MongoRepository` and the annotations on the entity is the whole change. That is the value of the repository abstraction and of layering, and demonstrating it is a strong point to make in an interview.
+The observation worth making: **my service and controller layers are untouched.** Swapping `JpaRepository` for `MongoRepository` and the annotations on the entity is the whole change. That's the value of the repository abstraction and of layering, and demonstrating it is a strong point to make in an interview.
 
 ## 11. Seeding data for the demo
 
@@ -790,7 +792,7 @@ public class DataSeeder {
 
 ## 12. Demonstrating the five endpoints in Postman
 
-Start with `mvn spring-boot:run`, then walk through each call showing the request, the status code and the response body.
+I'd start with `mvn spring-boot:run`, then walk through each call showing the request, the status code and the response body.
 
 **1. Create — `POST http://localhost:8080/api/v1/employees`**
 
@@ -836,11 +838,11 @@ Response — **`201 Created`**, with `Location: /api/v1/employees/3`:
 }
 ```
 
-**4. Update — `PUT /api/v1/employees/3`** with a changed department and salary → **`200 OK`**, and note that `updatedAt` has moved while `createdAt` has not.
+**4. Update — `PUT /api/v1/employees/3`** with a changed department and salary → **`200 OK`**, and I'd point out that `updatedAt` has moved while `createdAt` has not.
 
 **5. Delete — `DELETE /api/v1/employees/3`** → **`204 No Content`**, empty body.
 
-**Then — and this is the part that impresses — demonstrate the error paths**, because handling the unhappy path is what distinguishes production code:
+**Then — and this is the part that impresses — I'd demonstrate the error paths**, because handling the unhappy path is what distinguishes production code:
 
 `GET /api/v1/employees/999` → **`404 Not Found`**:
 
@@ -935,8 +937,8 @@ class EmployeeControllerTest {
 }
 ```
 
-## What I would say at the end
+## What I'd say at the end
 
-If I have time left, I would summarise the choices that were deliberate rather than incidental: **layered packages** so each layer is independently testable; **DTOs rather than entities at the boundary**, so the API contract and the schema evolve separately and lazy associations never leak into JSON; **constructor injection** so dependencies are final and the classes are unit-testable without Spring; **`ResponseEntity` with correct status codes** — 201 with a `Location` header, 204 on delete, 404 and 409 rather than a blanket 500; **centralised exception handling** so controllers contain no try/catch and every error has a consistent JSON shape; **pagination on the collection endpoint** because unbounded `findAll` does not survive real data volumes; and **`open-in-view: false` with `ddl-auto: validate`** in anything beyond local development.
+If I have time left, I'd summarise the choices that were deliberate rather than incidental: **layered packages** so each layer is independently testable; **DTOs rather than entities at the boundary**, so the API contract and the schema evolve separately and lazy associations never leak into JSON; **constructor injection** so dependencies are final and the classes are unit-testable without Spring; **`ResponseEntity` with correct status codes** — 201 with a `Location` header, 204 on delete, 404 and 409 rather than a blanket 500; **centralised exception handling** so controllers contain no try/catch and every error has a consistent JSON shape; **pagination on the collection endpoint** because unbounded `findAll` doesn't survive real data volumes; and **`open-in-view: false` with `ddl-auto: validate`** in anything beyond local development.
 
-And I would name what I deliberately left out for time, so it does not look like an oversight: Flyway migrations, Spring Security with JWT, OpenAPI documentation via springdoc, `@Version` for optimistic locking, and a Dockerfile — all of which I would add before this went anywhere near production.
+And I'd name what I deliberately left out for time, so it doesn't look like an oversight: Flyway migrations, Spring Security with JWT, OpenAPI documentation via springdoc, `@Version` for optimistic locking, and a Dockerfile — all of which I'd add before this went anywhere near production.

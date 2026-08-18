@@ -1,6 +1,4 @@
-Answer with the diagnostic method first, then the common causes — because the method is what an interviewer is really testing.
-
-**How I diagnose it:** go to the **Events** tab of the stack in the CloudFormation console, sort by timestamp, and find the **first** `CREATE_FAILED` or `UPDATE_FAILED` event. Everything after it is consequence, not cause. That event's **status reason** almost always names the problem directly. The equivalent CLI call:
+When a CloudFormation script is failing, I go straight to the **Events** tab and work from the first failure — everything after it is consequence, not cause.
 
 ```bash
 aws cloudformation describe-stack-events --stack-name order-service-prod \
@@ -8,33 +6,51 @@ aws cloudformation describe-stack-events --stack-name order-service-prod \
   --output table
 ```
 
-**The common causes, grouped:**
+That query filters to just the failures and shows me the logical resource name and the reason. I read the first `CREATE_FAILED` event and ignore everything that came after it, because subsequent failures are usually rollback noise.
 
-**1. IAM permissions.** The most frequent cause by a wide margin. The role executing the stack lacks permission to create one of the resources — `User: arn:... is not authorized to perform: iam:CreateRole`. Also very common: creating IAM resources requires the explicit `CAPABILITY_IAM` or `CAPABILITY_NAMED_IAM` acknowledgement, and the stack fails immediately without it.
+The most frequent cause is **IAM permissions**. The role executing the stack — either my user/role or a CloudFormation service role — lacks permission to create a specific resource. Or I forgot `CAPABILITY_IAM` or `CAPABILITY_NAMED_IAM` when the template creates IAM roles or policies. CloudFormation refuses to deploy IAM resources without an explicit capability acknowledgment.
 
-**2. Resource limits and quotas.** You have hit an account limit — the number of VPCs, Elastic IPs, ECS clusters, or the EC2 instance vCPU quota in that region. The message names the limit and you request an increase.
+```bash
+aws cloudformation deploy \
+  --template-file order-service.yaml \
+  --stack-name order-service-prod \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides Environment=prod DesiredCount=3
+```
 
-**3. Name conflicts and uniqueness.** An S3 bucket name is **globally unique across all AWS accounts**, so a hard-coded bucket name will eventually collide. Explicit names for IAM roles, DynamoDB tables and security groups also collide when you deploy the same template twice in one account. This is why using `!Sub "${AWS::StackName}-..."` for names, or letting CloudFormation generate them, is the better practice.
+Without `--capabilities CAPABILITY_NAMED_IAM`, a stack that creates `AWS::IAM::Role` fails with a message that looks like a permissions problem but is actually CloudFormation saying "acknowledge that you're creating IAM resources." I've seen people chase IAM policies for twenty minutes before noticing that flag.
 
-**4. Template errors.** Invalid YAML or JSON syntax, an unknown resource type or property (often a typo or a property that does not exist in that region), a circular dependency between resources, or referencing a logical id that does not exist. `aws cloudformation validate-template` catches the syntax class of these; `cfn-lint` catches far more, and running it in CI prevents most of them.
+Name conflicts are common too. S3 bucket names are globally unique across every AWS account, so a hard-coded name like `order-uploads` eventually collides. I use `!Sub "${AWS::StackName}-uploads-${AWS::AccountId}"` instead. Similarly, security group names must be unique within a VPC, and IAM role names must be unique within an account.
 
-**5. Invalid parameter values.** A parameter failing its `AllowedValues` or `AllowedPattern`, a subnet id that does not exist or belongs to a different VPC, an AMI id that is not valid in the target region — AMI ids are region-specific, which is a classic mistake when copying a template between regions.
+Template errors — invalid YAML indentation, unknown resource properties, circular dependencies — get caught by `cfn-lint` if I run it in CI. We added that after a deploy failed because of a typo in a property name that the console would've caught but the pipeline didn't.
 
-**6. Dependency and ordering problems.** A resource being created before something it needs. Usually this is CloudFormation's own dependency inference failing on an implicit relationship — for example an EC2 instance needing an internet gateway *attached* to the VPC before it can get a public IP, which needs an explicit `DependsOn` on the `VPCGatewayAttachment`.
+```bash
+cfn-lint order-service.yaml
+aws cloudformation validate-template --template-body file://order-service.yaml
+```
 
-**7. Resource creation timeouts.** A `WaitCondition` or `CreationPolicy` timing out because the `cfn-signal` never arrived — typically a bug in a `UserData` bootstrap script. Or an RDS instance or ECS service taking longer than the configured timeout.
+`validate-template` only checks JSON/YAML and intrinsic function syntax. It will not catch "this AMI doesn't exist in eu-west-1." That's why `cfn-lint` plus a real deploy to a throwaway stack in CI is worth it.
 
-**8. ECS-specific failures**, since that is our case: the service cannot reach a steady state because tasks keep failing. The stack sits there and then fails, and the CloudFormation event tells you nothing useful — you have to go to `describe-services` events and `describe-tasks` `stoppedReason` for the actual reason, which is usually an image pull failure, a health check failing, or a missing IAM permission.
+Other causes I'd name from experience. Hitting account service quotas — the default is five VPCs per region, 40 EC2 instances per region on new accounts. Invalid parameter values like an AMI ID from the wrong region — AMIs are regional, you can't use a us-east-1 AMI in eu-west-1. That's a very common copy-paste failure. Dependency ordering problems where CloudFormation tries to create a resource before its dependency exists, needing an explicit `DependsOn`. Timeouts when a bootstrap script in user data never signals back with `cfn-signal` — CloudFormation waits and eventually rolls back.
 
-**9. Update-specific failures.** Some properties **cannot be updated in place** and force resource **replacement**; if the replacement fails (a name conflict, or a deletion policy preventing it), the update rolls back. Related: `UPDATE_ROLLBACK_FAILED` is a genuinely awkward state — the rollback itself failed, usually because a resource was modified manually outside CloudFormation, causing drift. You resolve it with `continue-update-rollback`, optionally skipping the problem resource, and then fix the drift.
+For ECS specifically, the stack may sit in `CREATE_IN_PROGRESS` for a long time because tasks keep failing health checks. CloudFormation events won't tell me why — I go to ECS:
 
-**10. Deletion failures**, which are the mirror image: a non-empty S3 bucket cannot be deleted, a security group still referenced by an ENI cannot be deleted, and a resource with `DeletionPolicy: Retain` is intentionally left behind.
+```bash
+aws ecs describe-tasks --cluster prod-cluster --tasks arn:aws:ecs:... \
+  --query 'tasks[].{reason:stoppedReason,exit:containers[0].exitCode}'
+```
 
-**The practices that prevent most of this**, which is a good note to end on:
+The stack failure and the ECS task failure are two different problems in two different places. `stoppedReason` is usually `CannotPullContainerError`, OOM, or the ALB health check never passing.
 
-- **`cfn-lint` in CI**, which catches invalid properties and many logic errors before deployment.
-- **Change sets** — preview exactly what an update will create, modify or **replace** before executing it. Seeing "Replacement: True" on your production database is the moment you are glad you looked.
-- **Avoid explicit names** for resources where CloudFormation can generate them, to eliminate the whole conflict category.
-- **`DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`** on stateful resources such as databases, so a template mistake cannot destroy data.
-- **Deploy to dev first.** The same template through the same pipeline, so failures are found where they are cheap.
-- **Drift detection**, run periodically, because manual console changes are what turn a routine update into an `UPDATE_ROLLBACK_FAILED`.
+For updates, **change sets** preview whether a resource will be modified in place or **replaced**. Seeing "Replacement: True" on a production RDS instance is the moment I'm glad I looked before clicking execute. Replacement means the old resource is deleted and a new one created — new endpoint, potential data loss if I didn't take a snapshot first.
+
+```bash
+aws cloudformation create-change-set \
+  --stack-name order-service-prod \
+  --change-set-name preview-$(date +%s) \
+  --template-body file://order-service.yaml \
+  --capabilities CAPABILITY_NAMED_IAM
+aws cloudformation describe-change-set --stack-name order-service-prod --change-set-name preview-...
+```
+
+`UPDATE_ROLLBACK_FAILED` is the worst status. The update failed, the rollback itself failed, and the stack is stuck. That's when I identify the stuck resource in Events, skip it or delete it manually, and retry. Don't start clicking around in the console creating replacement resources by hand — that causes drift, and the next update is even worse.

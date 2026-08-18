@@ -1,53 +1,45 @@
-The **AWS Toolkit for IntelliJ** is a JetBrains plugin that brings AWS resource browsing, serverless development and deployment into the IDE, so you spend less time in the console and the CLI.
+The IntelliJ AWS Toolkit is how I speed up day-to-day AWS work from the IDE — browsing resources, deploying Lambda, and managing credentials without constant context-switching to the console.
 
-**What it gives you:**
+It adds an **AWS Explorer** panel — a tree of resources by service and region. Lambda functions, S3 buckets, DynamoDB tables, ECS clusters and services, CloudFormation stacks, SQS queues, Step Functions state machines, CloudWatch log groups. I can browse, inspect properties, and invoke actions without opening a browser tab.
 
-**1. An AWS Explorer panel** — a tree of your resources by service and region: Lambda functions, S3 buckets, DynamoDB tables, ECS clusters, CloudFormation stacks, SQS queues, Step Functions, CloudWatch log groups. You can browse, inspect and act on them without leaving the IDE or opening a browser tab.
+Credential integration reads `~/.aws/credentials` and `~/.aws/config`, supports IAM Identity Center SSO — `aws sso login` from the IDE works, no long-lived keys. Switching accounts and regions is a dropdown in the Explorer panel. That's the same profiles the CLI uses, so there's one source of truth:
 
-**2. Credential and profile integration.** It reads `~/.aws/credentials` and `~/.aws/config`, so switching between accounts and regions is a dropdown. It supports **IAM Identity Center (SSO)**, so `aws sso login` from the IDE and role assumption both work — no long-lived keys.
-
-**3. Local Lambda invocation and debugging — the most valuable feature.** You can run a Lambda handler locally in a Lambda-like Docker container via SAM, with a real breakpoint debugger attached. That closes the biggest gap in serverless development, which is otherwise a slow deploy-and-check-logs loop.
-
-```java
-public class ProcessOrderHandler implements RequestHandler<SQSEvent, Void> {
-    @Override
-    public Void handleRequest(SQSEvent event, Context context) {
-        // Set a breakpoint here and run the local invoke configuration
-        return null;
-    }
-}
+```ini
+[profile prod]
+sso_start_url = https://mycompany.awsapps.com/start
+sso_region = us-east-1
+sso_account_id = 123456789012
+sso_role_name = DeveloperReadOnly
+region = us-east-1
 ```
 
-You create a run configuration specifying the handler and an input event — and the toolkit can **generate sample event payloads** for S3, SQS, SNS, API Gateway, DynamoDB Streams and others, which saves hand-writing the JSON shape.
+The most valuable feature is **local Lambda invocation with a debugger attached**. SAM runs the handler in a Lambda-like Docker container, and the toolkit generates sample event payloads for S3, SQS, SNS, API Gateway, and DynamoDB Streams so I don't hand-write JSON shapes. I set breakpoints in the handler, step through with the debugger, inspect variables — that closes the biggest gap in serverless development, which is otherwise a slow deploy-and-check-logs loop.
 
-**4. Deployment.** Deploy a SAM application or update a single Lambda function directly from the IDE, and view CloudFormation stack status and events.
+My typical workflow: sign in through SSO, select the dev account, write a thin handler over ordinary business logic in a service class, generate a sample S3 event from the toolkit, step through with breakpoints locally, deploy to dev from the IDE once the logic works, invoke remotely with a real payload, tail CloudWatch logs in the IDE's run window, browse the DynamoDB table in Explorer to verify side effects.
 
-**5. Remote Lambda invocation** with a chosen payload, and the response and logs shown in the IDE.
+```bash
+sam local invoke ProcessCsv -e events/s3-object-created.json
+sam local start-api
+aws lambda invoke --function-name process-csv --payload file://events/s3-object-created.json out.json
+```
 
-**6. CloudWatch Logs integration** — open a log group, tail streams and run Logs Insights queries in a tool window, rather than switching to the console during debugging.
+The toolkit is doing those SAM commands under the hood. I'd still know the CLI for CI.
 
-**7. Amazon Q Developer** (formerly CodeWhisperer) — AI code completion, with AWS-specific awareness of SDK usage patterns.
+It also deploys SAM applications with a guided deploy wizard, shows CloudFormation stack events in a panel, opens log groups for Logs Insights queries directly, has project templates for SAM applications in Java and Python, and visualises Step Functions state machine definitions.
 
-**8. Project templates** for SAM applications in Java, Python and Node, with the boilerplate and build configuration set up.
+The honest caveats. It doesn't replace infrastructure as code — production should go through CloudFormation or Terraform in the CI pipeline, not a click from an IDE, because that bypasses code review and the audit trail. Local invocation is an approximation — VPC networking, IAM permission enforcement, and cold start behaviour differ from real Lambda. Integration testing still needs a real deployed environment.
 
-**9. Step Functions support** — visualise a state machine definition from the IDE and validate the ASL.
+Read the account dropdown carefully before any destructive action. More than one person has deleted something in production believing they were in dev. Read-only credentials for production access is the guardrail I'd enforce — developers get full access in dev, read-only in prod through Identity Center permission sets. The toolkit will happily call `s3:DeleteBucket` if your role allows it. Don't give the prod profile that action.
 
-**10. ECS and CloudWatch integration** — view services and tasks, and open container logs.
+Related tools worth mentioning. **SAM CLI** for terminal-based local invoke and deploy, useful in CI pipelines. **CDK** for infrastructure defined in Java, which fits naturally with a Java team's skills. **LocalStack with Testcontainers** for integration tests that need S3, SQS, or DynamoDB without a real AWS account.
 
-**How I would actually use it in a workflow:**
+The debugger attached to a Lambda handler locally is the single feature that justifies having the toolkit installed. Everything else is convenience; that one changes the development experience fundamentally.
 
-1. Sign in through SSO in the IDE, select the dev account and region.
-2. Create or open a SAM project with `template.yaml`.
-3. Write the handler as a **thin adapter** over ordinary business logic classes.
-4. Generate a sample event, and run the local invoke configuration **with a debugger attached** to step through the handler.
-5. Once it works locally, deploy to the dev account from the IDE.
-6. Invoke the deployed function with a real payload and inspect the CloudWatch logs in the IDE.
-7. Browse the DynamoDB table or S3 bucket in the Explorer to verify the side effects.
+For ECS, the Explorer shows running tasks and services. I can open CloudWatch log groups for a service and run Insights queries without leaving the IDE. It's not as deep as the console for ECS debugging — `describe-tasks` and ECS Exec still happen in the terminal — but for quick checks it's faster than switching contexts.
 
-**The honest caveats**, because uncritical enthusiasm is less convincing:
+```bash
+aws ecs execute-command --cluster prod-cluster --task abc123 \
+  --container order-service --interactive --command "/bin/sh"
+```
 
-- **It does not replace infrastructure as code.** The toolkit is a development and debugging convenience. Production infrastructure should still be CloudFormation, CDK or Terraform, deployed through the pipeline — not clicked from an IDE. Deploying to production from an IDE bypasses review, testing and the audit trail.
-- **Local invocation is an approximation.** SAM Local runs in a container that mimics the Lambda environment, but it is not identical — VPC networking, IAM behaviour, cold-start characteristics and some service integrations differ. Integration testing still needs a real deployed environment.
-- **Be careful which profile is selected.** The convenience of a region and account dropdown cuts both ways; more than one person has deleted something in production believing they were in dev. Read-only credentials for production access is the guardrail.
-
-**The related tools worth naming:** the **AWS SAM CLI** does most of this from the terminal, which is what CI uses; **AWS CDK** lets you define infrastructure in Java or TypeScript, which is a much better developer experience than raw CloudFormation YAML; and **LocalStack** emulates a wide range of AWS services locally, which pairs well with **Testcontainers** for integration tests that need S3, SQS or DynamoDB without touching a real account.
+That's still a terminal job. The toolkit doesn't replace knowing the CLI; it just keeps the common path inside the IDE so you actually use it.

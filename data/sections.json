@@ -82,5 +82,11 @@
     "title": "Live Coding Exercises",
     "source": "JFS Overall Mock Questions",
     "blurb": "The Spring Boot CRUD build and the React fetch exercise, with complete working solutions to rehearse."
+  },
+  {
+    "id": "behavioral",
+    "title": "Behavioral & HR",
+    "source": "Common interview questions",
+    "blurb": "Tell me about yourself, conflict, failure, leadership, and the other soft-skill questions that decide culture-fit rounds."
   }
 ]

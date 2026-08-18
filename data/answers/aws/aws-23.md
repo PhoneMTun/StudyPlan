@@ -1,48 +1,40 @@
-The answer depends on the migration, so I would frame it by case and then name the tools.
+For database migration on AWS I use **AWS Database Migration Service (DMS)**, especially when I need near-zero-downtime cutover with change data capture.
 
-**The main tool: AWS Database Migration Service (DMS).**
-
-DMS moves data from a source database to a target, and its important capability is **continuous replication with change data capture (CDC)**, which enables a **near-zero-downtime** migration.
+The way it works: I create a replication instance — a managed EC2 instance that runs the replication engine. Define source and target endpoints. Run a migration task. For homogeneous migrations like MySQL to MySQL, the schema transfers as-is. For heterogeneous like Oracle to PostgreSQL, I'd use the **Schema Conversion Tool (SCT)** first — it converts DDL and flags stored procedures it can't handle automatically, and that manual remainder is usually the bulk of the project.
 
 ```mermaid
 flowchart LR
-  Src[("Source DB<br/>on-premise MySQL")] --> RI["DMS Replication Instance"]
-  RI --> Tgt[("Target<br/>RDS / Aurora")]
-  SCT["Schema Conversion Tool (SCT)<br/>only for heterogeneous migrations"] -.-> Tgt
-  RI --> CDC["CDC: ongoing replication<br/>keeps the target in sync"]
-  CDC --> Cut["Cutover: repoint the app, minimal downtime"]
+  Src[("Source DB")] --> DMS["DMS Replication Instance"]
+  DMS --> Tgt[("Target RDS / Aurora")]
+  DMS --> CDC["CDC keeps target in sync"]
+  CDC --> Cut["Cutover when lag near zero"]
 ```
 
-**How a DMS migration runs:**
+Full load plus CDC is the near-zero-downtime option. DMS does a bulk copy of all existing data, then switches to reading the database transaction log to keep the target in sync with every change happening on the source. I cut over when replication lag is near zero — typically seconds. During the cutover window, I stop writes to the source, wait for the last changes to replicate, update the application connection string to point at the target, and resume.
 
-1. **Create a replication instance** — an EC2 instance DMS manages, sized to the migration volume, in a VPC with network access to both source and target.
-2. **Define source and target endpoints**, with credentials (from Secrets Manager) and connectivity verified.
-3. **Convert the schema, if needed.** For a **homogeneous** migration (MySQL to MySQL) the schema transfers as-is. For a **heterogeneous** migration (Oracle to PostgreSQL) you use the **AWS Schema Conversion Tool (SCT)**, which converts DDL, and flags stored procedures, triggers and proprietary SQL it cannot convert automatically — that manual remainder is usually the bulk of the project effort.
-4. **Create a migration task** in one of three modes: **full load** (one-time bulk copy), **full load + CDC** (bulk copy then keep syncing — the near-zero-downtime option), or **CDC only** (replicate ongoing changes to an already-loaded target).
-5. **Enable premigration assessment and validation.** DMS can compare source and target row by row and report mismatches, which is what gives you confidence before cutover.
-6. **Monitor** replication lag in CloudWatch and the task's table statistics for errors.
-7. **Cut over.** Once CDC lag is near zero: stop writes to the source, let the last changes drain, verify counts and validation, repoint the application connection string, then start writes against the target. Downtime is minutes rather than hours.
-8. **Keep the source available** as a rollback path for a period before decommissioning.
+```bash
+aws dms describe-replication-tasks \
+  --filters Name=replication-task-id,Values=onprem-to-rds-orders
+aws dms describe-table-statistics \
+  --replication-task-arn arn:aws:dms:us-east-1:123456789012:task:abc
+```
 
-**The tool for each scenario:**
+Table statistics show rows loaded, inserts/updates/deletes applied by CDC, and error counts. I don't trust "task status: running" alone — I look at row counts per table.
 
-| Scenario | Approach |
-| --- | --- |
-| **On-premise to RDS, same engine** | DMS with full load + CDC; or `mysqldump`/`pg_dump` if downtime is acceptable |
-| **On-premise to RDS, different engine** | **SCT** for the schema, then DMS for the data |
-| **RDS to Aurora, same engine** | **Create an Aurora read replica of the RDS instance and promote it** — the cleanest path, minimal downtime, no DMS needed |
-| **RDS snapshot restore** | Restore a snapshot into a new instance; simple but requires downtime |
-| **Very large datasets with limited bandwidth** | **AWS Snowball Edge** to physically ship the data, then DMS CDC to catch up the delta |
-| **Cross-region or cross-account** | Snapshot copy, or DMS |
-| **Continuous hybrid replication** | DMS CDC left running indefinitely |
-| **Ongoing schema changes in the application** | **Flyway or Liquibase** — versioned migrations run at application startup or from the pipeline |
+Other scenarios I'd mention. RDS to Aurora with the same engine — create an Aurora read replica of the RDS instance and promote it. Cleanest path, no DMS needed, minimal downtime. Very large datasets where the network would take weeks — **Snowball Edge** to ship data physically, then DMS CDC for the delta after the bulk load. Ongoing schema changes in the application — Flyway or Liquibase, versioned in Git, forward-only and backward-compatible so deployments and migrations don't conflict.
 
-**A crucial distinction to draw**, because "database migration" means two different things and a good candidate clarifies which: moving a *database from one place to another* (DMS), versus evolving a *schema over time as the application changes* (Flyway or Liquibase). For the second, the practices are that migrations are versioned in Git alongside the code, run automatically as part of deployment, are **forward-only and backward-compatible** (add nullable columns, never rename or drop in the same release as the code change), and follow the **expand-contract** pattern so old and new application versions can both run during a rolling deployment. `spring.jpa.hibernate.ddl-auto` must be `validate` or `none` in production — never `update`, and certainly never `create-drop`.
+What makes or breaks a real migration in my experience. Test on a copy first and time it — a migration that "worked" on 10 GB but takes 48 hours on 2 TB is a planning failure. Validate row counts on every table, not just check that DMS reported success. Spot-check critical records by primary key. And know that DMS moves tables and data but not secondary indexes, foreign keys, stored procedures, or database users — those must be created separately on the target, usually from the SCT output or manual scripts.
 
-**The things that make or break a real migration:**
+The IAM piece people skip: the DMS replication instance needs a role that can talk to both endpoints, and if the target is encrypted with KMS, that role needs `kms:Decrypt` / `kms:GenerateDataKey`. Source and target endpoints stored in Secrets Manager so the password isn't in the DMS config in the console.
 
-- **Test the migration on a copy first**, and time it, so you know the actual duration before you schedule the window.
-- **Validate row counts and checksums**, not just "it completed".
-- **Watch out for what DMS does not migrate**: it moves tables and data, but **not** secondary indexes, foreign keys, stored procedures, triggers, sequences or users. Those must be created separately — and best practice is to load without indexes and constraints for speed, then add them afterwards.
-- **Plan the rollback.** Keep the source in sync or at least available; a migration with no rollback path is a very stressful cutover.
-- **Right-size the target before cutover**, and check that connection limits, parameter groups and the security group are correct — a migration that succeeds and then fails on connections is a common outcome.
+On our platform, schema changes were handled by Flyway in the CI pipeline — each deploy ran pending migrations against RDS before starting the new ECS tasks. DMS was for the initial migration from on-premise MySQL to RDS, not for ongoing changes.
+
+The cutover itself: stop the application, wait for DMS lag to hit zero, update the connection string in Secrets Manager, restart the ECS service pointing at RDS. Total downtime was under five minutes because CDC had already synced everything except the last few seconds of writes.
+
+```bash
+aws secretsmanager update-secret --secret-id prod/order-service/db \
+  --secret-string '{"host":"order-mysql.xxxx.us-east-1.rds.amazonaws.com","username":"...","password":"..."}'
+aws ecs update-service --cluster prod-cluster --service order-service --force-new-deployment
+```
+
+New tasks pick up the new secret at launch. Old tasks drain. That's the cutover. Keep the on-prem source running until you've validated row counts, then decommission it so you're not paying for both.

@@ -1,34 +1,45 @@
-I would group these rather than listing them flat, and be honest about where ECS is *not* the advantage.
+The main ECS advantage for us was **simplicity**. ECS has a small concept surface — cluster, task definition, task, service — versus Kubernetes's pods, Deployments, Services, Ingress, RBAC, ConfigMaps, and more. For a team without dedicated platform engineers, that difference in learning curve and ongoing operational burden was the single biggest practical win.
 
-**1. Simplicity — the main one.** ECS has a small concept surface: cluster, task definition, task, service. That is essentially it. Kubernetes has pods, ReplicaSets, Deployments, Services, Ingress, ConfigMaps, Secrets, RBAC, CRDs and more. For a team without dedicated platform engineers, that difference in learning curve and operational burden is the single biggest practical advantage.
+Beyond simplicity, a few things mattered in our day-to-day work on the order platform.
 
-**2. No control plane to manage, and no control plane cost.** The ECS control plane is fully managed and **free** — you pay only for the compute. EKS charges roughly $73 per month per cluster before you run anything, and you still manage node groups and cluster version upgrades.
+The control plane is fully managed and **free**. I pay only for the compute — Fargate vCPU and memory, or EC2 instances if I use ECS on EC2. EKS charges about $73 per month per cluster before I run a single pod, on top of the compute cost.
 
-**3. Fargate — genuinely serverless containers.** With the Fargate launch type there are **no instances at all**: no OS patching, no capacity planning, no right-sizing, no cluster autoscaler. You declare CPU and memory per task and pay per task-second. This eliminates an entire category of operational work.
+Fargate gives genuinely serverless containers. No OS to patch, no capacity planning, no choosing instance types. I define CPU and memory in the task definition and AWS handles the rest. When we moved from ECS on EC2 to Fargate, the on-call pages about disk space and kernel updates on container hosts stopped entirely.
 
-**4. Deep AWS integration, with no glue code.**
+Deep AWS integration meant things just worked with minimal glue. IAM roles per task so each service gets its own permissions — Order Service could write to its DynamoDB table, Notification could not. Automatic ALB target group registration when a service is created — I don't write custom registration logic. CloudWatch Logs via the `awslogs` driver on the task definition — no agent to install. Secrets injected from Secrets Manager directly into the container environment. Service discovery through Cloud Map if services need to find each other by name.
 
-- **IAM roles per task**, so each service gets exactly the permissions it needs with no stored credentials.
-- **ALB/NLB target group registration** happens automatically as tasks start and stop.
-- **CloudWatch Logs** via the `awslogs` log driver — one line of configuration and container output is centralised.
-- **Secrets Manager and Parameter Store** injected directly into the task definition as environment variables.
-- **Service Discovery** through Route 53 private hosted zones (Cloud Map), so you do not need to run Eureka or Consul.
-- **VPC networking with `awsvpc` mode**, giving each task its own ENI and security group, so security groups work at the task level.
-- **CloudFormation, CDK and Terraform** support for the whole thing.
+Built-in rolling deployments with health-check gating. ECS waits for the new task to pass the ALB health check before draining the old one. And the deployment circuit breaker — if new tasks keep failing health checks, ECS automatically rolls back to the previous task definition revision. That saved us from a bad deploy more than once.
 
-**5. Built-in deployment mechanics.** Rolling updates with `minimumHealthyPercent` and `maximumPercent`, health-check-gated rollout, automatic rollback via **deployment circuit breaker**, and blue-green through CodeDeploy — without installing anything.
+```json
+"deploymentConfiguration": {
+  "maximumPercent": 200,
+  "minimumHealthyPercent": 100,
+  "deploymentCircuitBreaker": {
+    "enable": true,
+    "rollback": true
+  }
+}
+```
 
-**6. Autoscaling at both levels.** Application Auto Scaling on the service (target tracking on CPU, memory, ALB request count per target, or a custom metric), and capacity providers to scale the underlying EC2 capacity if you are not on Fargate.
+`minimumHealthyPercent: 100` means ECS won't take old tasks out of service until the new ones are healthy — that's how we got zero-downtime deploys. The circuit breaker is the safety net if the new image is broken.
 
-**7. Spot support.** `FARGATE_SPOT` and EC2 Spot capacity providers, with capacity provider strategies mixing them, for large cost savings on interruptible workloads.
+ECS also supports blue/green through CodeDeploy, where traffic shifts gradually from the old task set to the new one using ALB listener rules. We used rolling updates for most services but blue/green for Payment, where we wanted zero risk of mixed versions processing transactions.
 
-**8. Mature and stable.** ECS has been in production since 2014, and the API changes slowly. Kubernetes minor versions have a support window that forces regular cluster upgrades — real recurring work that ECS does not impose.
+The CLI surface is small enough to actually remember:
 
-**The disadvantages I would state honestly**, because listing only advantages sounds rehearsed:
+```bash
+aws ecs create-cluster --cluster-name prod-cluster --capacity-providers FARGATE
+aws ecs register-task-definition --cli-input-json file://order-service-task.json
+aws ecs create-service --cluster prod-cluster --service-name order-service \
+  --task-definition order-service --desired-count 3 --launch-type FARGATE
+aws ecs update-service --cluster prod-cluster --service order-service \
+  --task-definition order-service:48
+```
 
-- **AWS lock-in.** Task definitions are not portable. Kubernetes manifests run on any cloud and on a laptop.
-- **A much smaller ecosystem.** No Helm, no operators, no ArgoCD; service mesh is limited to App Mesh.
-- **Less flexible scheduling.** Kubernetes affinity, anti-affinity, taints and tolerations are considerably more expressive.
-- **A smaller talent pool and less community knowledge** than Kubernetes, which is now the industry default.
+That last command is a deploy. Rollback is pointing the service back at revision 47.
 
-**The summary I would give:** ECS wins on operational simplicity and AWS integration; EKS wins on portability, flexibility and ecosystem. For a team committed to AWS that wants to spend its time on application code rather than platform engineering, ECS on Fargate is the pragmatic choice — which is exactly why we picked it.
+I'd be honest about the downsides because interviewers respect that. AWS lock-in — task definitions and ECS-specific APIs aren't portable to Kubernetes or another cloud. Smaller ecosystem — no Helm charts, no operators, no Istio out of the box. Less flexible scheduling than K8s affinity rules and taints — I can't easily say "run this task only on GPU instances" without using ECS on EC2 with custom attributes.
+
+ECS wins on operational simplicity and AWS integration. EKS wins on portability and ecosystem. For a team committed to AWS that wants to spend time on application code rather than platform engineering, ECS on Fargate is the pragmatic choice — which is exactly why we picked it.
+
+If someone asks "can ECS run Kubernetes?" — no, they're separate services. ECS does have Service Connect for service-mesh-like traffic management, and ECS Managed Instances if you want more control over the underlying hardware while keeping the ECS API. We didn't need either of those to ship.

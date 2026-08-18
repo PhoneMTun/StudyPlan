@@ -1,68 +1,58 @@
-An **Application Load Balancer** is the **Layer 7 (HTTP/HTTPS)** load balancer in the ELB family. Operating at layer 7 means it parses the HTTP request, which is what enables everything distinctive about it.
+An Application Load Balancer is the Layer 7 HTTP/HTTPS load balancer in the ELB family — and it's what sat in front of our microservices on ECS. Because it parses the HTTP request, it can route on path, host header, query string, HTTP method, or source IP.
 
-**What layer 7 gives you — content-based routing.** This is the headline capability:
+That content-based routing is what lets one ALB front an entire platform. An NLB can't do that because it never sees the HTTP layer — it forwards TCP packets without inspecting them.
 
-| Route on | Example |
-| --- | --- |
-| **Path** | `/api/orders/*` → order service, `/api/employees/*` → employee service |
-| **Host header** | `api.example.com` → API, `admin.example.com` → admin app |
-| **HTTP header** | `X-Version: v2` → a canary target group |
-| **Query string** | `?tenant=acme` → a tenant-specific target group |
-| **HTTP method** | `POST` handled differently from `GET` |
-| **Source IP** | Internal CIDR ranges routed separately |
+In our setup `/api/orders/*` went to Order Service and `/api/employees/*` to Employee Service, all on one hostname behind a single ACM certificate. The ALB lived in public subnets. ECS tasks sat in private subnets with a security group allowing inbound only from the ALB's security group on port 8080.
 
-That is what lets a single ALB front an entire microservices platform, which an NLB cannot do because it never sees the HTTP layer.
-
-**The other capabilities:**
-
-- **Target types**: instances, **IP addresses**, **Lambda functions**, and containers. Lambda as an ALB target means you can serve part of an API serverlessly behind the same hostname.
-- **Protocols**: HTTP/1.1, **HTTP/2**, **gRPC** and **WebSockets**.
-- **TLS termination** with an ACM certificate, plus **SNI** support so one ALB serves many domains each with its own certificate.
-- **Built-in authentication** — the ALB can authenticate users against **Cognito** or any **OIDC** provider *before* the request reaches your application, which offloads login entirely.
-- **Native actions** without a backend: fixed responses, and **HTTP-to-HTTPS redirects** as a listener rule.
-- **Weighted target groups** — the mechanism for **blue-green and canary** deployments, shifting a percentage of traffic to a new version.
-- **AWS WAF integration** for SQL injection, XSS and rate-based rules.
-- **Sticky sessions** via a cookie, if you have a stateful application (though stateless is the better design).
-- **Health checks per target group**, with configurable path, interval, thresholds and expected status codes.
-- **Slow start** to ramp traffic gradually to a newly registered target, which matters for a JVM that needs to warm up.
-
-**How I would describe our setup:**
+Health checks hit `/actuator/health` so "healthy" meant the service could reach its database, not just that the JVM process was running. We configured a deregistration delay of 30 seconds for connection draining during rolling deploys — in-flight requests finished before the task was terminated.
 
 ```yaml
-Listener:                                    # 443 with an ACM certificate
-  Rules:
-    - Priority: 10
-      Conditions: [ { Field: path-pattern, Values: ["/api/orders/*"] } ]
-      Actions:    [ { TargetGroupArn: !Ref OrderTargetGroup } ]
-    - Priority: 20
-      Conditions: [ { Field: path-pattern, Values: ["/api/employees/*"] } ]
-      Actions:    [ { TargetGroupArn: !Ref EmployeeTargetGroup } ]
-
 OrderTargetGroup:
-  HealthCheckPath: /actuator/health
-  HealthCheckIntervalSeconds: 30
-  HealthyThresholdCount: 2
-  UnhealthyThresholdCount: 3
-  TargetGroupAttributes:
-    - { Key: deregistration_delay.timeout_seconds, Value: 30 }   # connection draining
+  Type: AWS::ElasticLoadBalancingV2::TargetGroup
+  Properties:
+    Port: 8080
+    Protocol: HTTP
+    TargetType: ip
+    VpcId: !Ref Vpc
+    HealthCheckPath: /actuator/health
+    HealthCheckIntervalSeconds: 15
+    HealthyThresholdCount: 2
+    UnhealthyThresholdCount: 3
+    Matcher:
+      HttpCode: 200
+    TargetGroupAttributes:
+      - Key: deregistration_delay.timeout_seconds
+        Value: "30"
+      - Key: slow_start.duration_seconds
+        Value: "30"
 ```
 
-The ALB lived in **public subnets**; the ECS tasks lived in **private subnets** with a security group allowing inbound only from the ALB's security group. The health check hit `/actuator/health`, so the load balancer's notion of "healthy" reflected whether the service could actually reach its database — not merely whether the process was running.
+`TargetType: ip` is what Fargate needs — each task gets an ENI with its own IP. `slow_start` ramps traffic to a newly registered JVM so it isn't slammed while the JIT is still warming up.
 
-**ALB versus NLB**, since it is the standard follow-up:
+Beyond routing, the ALB terminates TLS with SNI for multiple domains on one load balancer. It supports HTTP/2, gRPC, and WebSockets natively. Weighted target groups enable canary deployments — 90% of traffic to the current task set, 10% to the new one. WAF integrates at the ALB level for SQL injection protection and rate-based rules.
 
-| | **ALB** | **NLB** |
-| --- | --- | --- |
-| Layer | 7 (HTTP) | 4 (TCP/UDP/TLS) |
-| Content-based routing | **Yes** | No |
-| Static IP | No — a DNS name | **Yes**, and Elastic IP support |
-| Performance | High | **Millions of requests/sec, lower latency** |
-| Client IP | Passed in `X-Forwarded-For` | **Preserved natively** |
-| UDP | No | **Yes** |
-| Use for | Web apps, REST APIs, microservices | Gaming, IoT, static-IP requirements, extreme throughput |
+Target types include EC2 instances, IP addresses, Lambda functions, and ECS tasks. Lambda as an ALB target means part of an API can be serverless behind the same hostname and certificate as the ECS services — useful for one or two endpoints that don't justify a running container.
 
-**Two details worth volunteering:**
+Built-in authentication against Cognito or OIDC offloads login before the request reaches the application. The ALB validates the JWT and forwards the claims as headers — my Spring Boot app receives the user identity without implementing OAuth itself. We didn't use that; we validated JWT in Spring Cloud Gateway. Both are valid.
 
-**The `X-Forwarded-For` header** is how your application sees the real client IP, since the ALB terminates the connection. In Spring Boot you need `server.forward-headers-strategy: framework` (or `native`) for the framework to honour it — otherwise `request.getRemoteAddr()` returns the load balancer's IP, which breaks rate limiting and audit logging in a way that is easy to miss.
+Two details from production. The real client IP arrives in `X-Forwarded-For`, not as the source IP of the TCP connection. Spring Boot needs `server.forward-headers-strategy: framework` or rate limiting and audit logs see the ALB's IP instead of the user's. We missed this initially and our rate limiter blocked all users because they appeared to come from one IP.
 
-**Connection draining plus health-check gating is what makes rolling deployments graceful.** Without a deregistration delay, in-flight requests to a task being replaced are dropped. Without health-check gating and an adequate grace period, traffic reaches a JVM that has not finished starting. Getting both right is the difference between zero-downtime deployment in theory and in practice.
+```yaml
+server:
+  forward-headers-strategy: framework
+```
+
+That's the one-liner that made access logs and rate limits honest.
+
+For static IPs or extreme Layer 4 throughput — millions of requests per second, ultra-low latency — that's NLB territory. ALB is for HTTP content-based routing. They complement each other — NLB in front of ALB is a valid pattern when you need both static IPs and HTTP routing.
+
+Getting deregistration delay and `healthCheckGracePeriodSeconds` on the ECS service wrong is the difference between zero-downtime deployment in theory and dropped requests in practice. We set those to 30 and 120 seconds respectively for our Spring Boot services.
+
+```bash
+aws elbv2 describe-target-health --target-group-arn arn:aws:elasticloadbalancing:...:targetgroup/order-service/abc
+aws elbv2 describe-load-balancer-attributes --load-balancer-arn arn:aws:elasticloadbalancing:...:loadbalancer/app/prod-alb/xyz
+```
+
+If targets are `unhealthy`, I look at the reason before I open CloudWatch. Timeout usually means security group or the health path is wrong. `5xx` means the app is up but `/actuator/health` is failing — often RDS.
+
+ALB access logs go to S3 and include request details — client IP, target processing time, response code, whether the error came from the ALB or the target. That distinction is genuinely useful when debugging 502s — was it the ALB timing out waiting for the target, or the target returning an error?

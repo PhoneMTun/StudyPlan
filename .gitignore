@@ -1,3 +1,8 @@
 node_modules/
 .DS_Store
 *.tmp
+.next/
+.wrangler/
+*.tsbuildinfo
+data/study.db-shm
+data/study.db-wal
