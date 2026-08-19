@@ -1,6 +1,7 @@
 import { DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES, handleImageOptimization } from 'vinext/server/image-optimization';
 import handler from 'vinext/server/app-router-entry';
 import seedBundle from '../src/generated-bundle.json';
+import { sanitizeTags } from '../src/lib/tags.js';
 
 interface Env {
   ASSETS: Fetcher;
@@ -138,6 +139,14 @@ function initializeSchema(db: D1Database) {
       )`),
       db.prepare(`CREATE INDEX IF NOT EXISTS idx_answer_history_lookup
         ON answer_history(user_id, section_id, question_id, saved_at DESC)`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS question_tags (
+        user_id TEXT NOT NULL,
+        section_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        tags TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, section_id, question_id)
+      )`),
       db.prepare(`CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -173,12 +182,20 @@ async function buildBundle(db: D1Database, userId: string | null) {
   const sections = structuredClone(seedBundle.sections);
   const progress: Record<string, { status: string; starred: boolean }> = {};
   const notes: Record<string, string> = {};
-  if (!userId) return { sections, progress, notes, generatedAt: new Date().toISOString() };
+  if (!userId) {
+    for (const section of sections) {
+      for (const question of section.questions) {
+        question.tags = sanitizeTags(question.tags || question.keywords || []);
+      }
+    }
+    return { sections, progress, notes, generatedAt: new Date().toISOString() };
+  }
 
-  const [answersResult, progressResult, notesResult] = await Promise.all([
+  const [answersResult, progressResult, notesResult, tagsResult] = await Promise.all([
     db.prepare('SELECT section_id, question_id, content FROM answers WHERE user_id = ?').bind(userId).all(),
     db.prepare('SELECT question_id, status, starred FROM progress WHERE user_id = ?').bind(userId).all(),
     db.prepare('SELECT question_id, content FROM notes WHERE user_id = ?').bind(userId).all(),
+    db.prepare('SELECT section_id, question_id, tags FROM question_tags WHERE user_id = ?').bind(userId).all(),
   ]);
 
   const answers = new Map(
@@ -188,10 +205,21 @@ async function buildBundle(db: D1Database, userId: string | null) {
     ]),
   );
 
+  const tagOverrides = new Map<string, string[]>();
+  for (const row of (tagsResult.results as Array<{ section_id: string; question_id: string; tags: string }>) || []) {
+    try {
+      tagOverrides.set(`${row.section_id}/${row.question_id}`, sanitizeTags(JSON.parse(row.tags)));
+    } catch {
+      // ignore malformed overlay
+    }
+  }
+
   for (const section of sections) {
     for (const question of section.questions) {
       const answer = answers.get(`${section.id}/${question.id}`);
       if (answer !== undefined) question.answer = healBrokenMermaid(answer);
+      const overlay = tagOverrides.get(`${section.id}/${question.id}`);
+      question.tags = overlay ?? sanitizeTags(question.tags || question.keywords || []);
     }
   }
   for (const row of progressResult.results as Array<{ question_id: string; status: string; starred: number }>) {
@@ -434,6 +462,19 @@ async function handleAuthedApi(request: Request, env: Env, user: User, segments:
       ON CONFLICT(user_id, question_id)
       DO UPDATE SET content = excluded.content, updated_at = CURRENT_TIMESTAMP`).bind(user.id, questionId, payload.note).run();
     return json({ saved: true, savedAt: new Date().toISOString() });
+  }
+
+  if (segments[1] === 'tags' && segments.length === 4 && request.method === 'PUT') {
+    const sectionId = segments[2];
+    const questionId = segments[3];
+    if (!SLUG.test(sectionId) || !SLUG.test(questionId)) return json({ error: 'Invalid section or question id' }, 400);
+    const payload = await readPayload(request) as { tags?: unknown };
+    const tags = sanitizeTags(payload?.tags);
+    await env.DB.prepare(`INSERT INTO question_tags (user_id, section_id, question_id, tags, updated_at)
+      VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id, section_id, question_id)
+      DO UPDATE SET tags = excluded.tags, updated_at = CURRENT_TIMESTAMP`).bind(user.id, sectionId, questionId, JSON.stringify(tags)).run();
+    return json({ saved: true, tags, savedAt: new Date().toISOString() });
   }
 
   if (segments[1] === 'progress' && segments.length === 2 && request.method === 'PUT') {

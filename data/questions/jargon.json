@@ -1,11 +1,11 @@
 [
-  { "id": "tj-01", "q": "Offshore team vs. Onshore team", "priority": true },
-  { "id": "tj-02", "q": "Production Support / On-call support", "priority": true },
-  { "id": "tj-03", "q": "Team lead" },
-  { "id": "tj-04", "q": "Scrum Master", "priority": true },
-  { "id": "tj-05", "q": "Project manager" },
-  { "id": "tj-06", "q": "Product Owner", "priority": true },
-  { "id": "tj-07", "q": "Stakeholder" },
-  { "id": "tj-08", "q": "Quality Assurance / QA / QE / SDET" },
-  { "id": "tj-09", "q": "DevOps", "priority": true }
+  {"id":"tj-01","q":"Offshore team vs. Onshore team","priority":true,"keywords":["onshore","offshore","timezone"],"tags":["onshore","offshore","timezone"]},
+  {"id":"tj-02","q":"Production Support / On-call support","priority":true,"keywords":["PagerDuty","on-call","sev"],"tags":["PagerDuty","on-call","sev"]},
+  {"id":"tj-03","q":"Team lead","keywords":["TL","tech lead","mentor"],"tags":["TL","tech lead","mentor"]},
+  {"id":"tj-04","q":"Scrum Master","priority":true,"keywords":["SM","scrum","ceremony","Agile"],"tags":["SM","scrum","ceremony","Agile"]},
+  {"id":"tj-05","q":"Project manager","keywords":["PM","timeline","delivery"],"tags":["PM","timeline","delivery"]},
+  {"id":"tj-06","q":"Product Owner","priority":true,"keywords":["PO","backlog","user story"],"tags":["PO","backlog","user story"]},
+  {"id":"tj-07","q":"Stakeholder","keywords":["business","sponsor","requirement"],"tags":["business","sponsor","requirement"]},
+  {"id":"tj-08","q":"Quality Assurance / QA / QE / SDET","keywords":["QA","QE","SDET","testing"],"tags":["QA","QE","SDET","testing"]},
+  {"id":"tj-09","q":"DevOps","priority":true,"keywords":["CI/CD","pipeline","infra"],"tags":["CI/CD","pipeline","infra"]}
 ]

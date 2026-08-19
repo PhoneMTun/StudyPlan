@@ -10,6 +10,7 @@ export function BundleProvider({ children }) {
   const [loaded, setLoaded] = useState(false);
   const saveTimer = useRef(null);
   const noteSaveTimer = useRef(null);
+  const tagSaveTimer = useRef(null);
 
   const loadBundle = useCallback(async () => {
     try {
@@ -56,8 +57,22 @@ export function BundleProvider({ children }) {
     });
   }, []);
 
+  const updateTags = useCallback((sectionId, questionId, tags) => {
+    setSections((prev) =>
+      prev.map((s) =>
+        s.id === sectionId
+          ? { ...s, questions: s.questions.map((q) => (q.id === questionId ? { ...q, tags } : q)) }
+          : s
+      )
+    );
+    clearTimeout(tagSaveTimer.current);
+    tagSaveTimer.current = setTimeout(() => {
+      api.saveTags(sectionId, questionId, tags).catch(() => {});
+    }, 400);
+  }, []);
+
   return (
-    <BundleContext.Provider value={{ sections, progress, notes, loaded, loadBundle, updateAnswer, updateProgress, updateNote }}>
+    <BundleContext.Provider value={{ sections, progress, notes, loaded, loadBundle, updateAnswer, updateProgress, updateNote, updateTags }}>
       {children}
     </BundleContext.Provider>
   );

@@ -6,6 +6,8 @@ import AnswerEditor from './AnswerEditor';
 import AnswerHistory from './AnswerHistory';
 import NotesView from './NotesView';
 import NotesEditor from './NotesEditor';
+import TagEditor from './TagEditor';
+import { tagsFromQuestion } from '../lib/tags';
 
 const STATUSES = [
   ['not-started', 'Not started'],
@@ -13,8 +15,8 @@ const STATUSES = [
   ['confident', 'Confident'],
 ];
 
-export default function QuestionCard({ section, question, index, isOpen, onToggle, onRequestAuth }) {
-  const { progress, notes, updateProgress, updateAnswer, updateNote } = useBundle();
+export default function QuestionCard({ section, question, index, isOpen, isActive, onToggle, onRequestAuth }) {
+  const { progress, notes, updateProgress, updateAnswer, updateNote, updateTags } = useBundle();
   const { user, requireAuth } = useAuth();
   const [editing, setEditing] = useState(false);
   const [editingNotes, setEditingNotes] = useState(false);
@@ -52,19 +54,47 @@ export default function QuestionCard({ section, question, index, isOpen, onToggl
     await updateAnswer(sid, qid, answer);
   }, [updateAnswer]);
 
+  const handleTagsChange = useCallback((tags) => {
+    gate(() => updateTags(section.id, question.id, tags), 'Please log in to edit tags.');
+  }, [gate, updateTags, section.id, question.id]);
+
+  const tags = tagsFromQuestion(question);
+
   const badgeClass = p.status === 'learning' ? 'bg-warn-soft text-warn' : p.status === 'confident' ? 'bg-ok-soft text-ok' : 'bg-panel-2 text-text-faint';
 
   return (
-    <article className={`bg-panel border rounded-[10px] shadow-sm overflow-visible ${isOpen ? 'border-border-strong' : 'border-border'}`}>
+    <article
+      data-question-key={`${section.id}/${question.id}`}
+      className={`bg-panel border rounded-[10px] shadow-sm overflow-visible ${
+        isActive ? 'border-accent ring-1 ring-accent' : isOpen ? 'border-border-strong' : 'border-border'
+      }`}
+    >
       <div
         onClick={onToggle}
-        className="grid grid-cols-[34px_1fr_auto] items-baseline gap-2.5 py-[13px] px-[15px] cursor-pointer select-none hover:bg-panel-2"
+        className="grid grid-cols-[34px_1fr_auto] items-start gap-2.5 py-[13px] px-[15px] cursor-pointer select-none hover:bg-panel-2"
       >
         <span className="text-xs tabular-nums text-text-faint font-mono">{String(index + 1).padStart(2, '0')}</span>
-        <h3 className="m-0 text-[14.5px] font-[550] leading-[1.5]">
-          {question.q}
-          {question.priority && <span className="text-star ml-1.5 text-[11px] align-[2px]">●</span>}
-        </h3>
+        <div className="min-w-0">
+          <h3 className="m-0 text-[14.5px] font-[550] leading-[1.5]">
+            {question.q}
+            {question.priority && <span className="text-star ml-1.5 text-[11px] align-[2px]">●</span>}
+          </h3>
+          {tags.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap gap-1">
+              {tags.slice(0, 4).map((tag) => (
+                <span
+                  key={tag}
+                  className="text-[10px] leading-none py-1 px-1.5 rounded-full bg-accent-soft text-accent font-semibold"
+                >
+                  {tag}
+                </span>
+              ))}
+              {tags.length > 4 && (
+                <span className="text-[10px] leading-none py-1 px-1.5 text-text-faint">+{tags.length - 4}</span>
+              )}
+            </span>
+          )}
+        </div>
         <span className="flex items-center gap-[7px]">
           <span className={`text-[10.5px] font-bold tracking-wide uppercase py-0.5 px-[7px] rounded-[5px] whitespace-nowrap ${badgeClass}`}>
             {statusLabel}
@@ -128,6 +158,25 @@ export default function QuestionCard({ section, question, index, isOpen, onToggl
                     />
                   </div>
                 )}
+              </div>
+
+              <div className="mt-3.5 pt-3 border-t border-border">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="text-[11px] uppercase tracking-wider text-text-faint font-bold">
+                    Tags
+                  </span>
+                </div>
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <TagEditor
+                    tags={tags}
+                    onChange={handleTagsChange}
+                    readOnly={!user}
+                    onRequestAuth={user ? undefined : (reason) => gate(() => {}, reason)}
+                  />
+                </div>
               </div>
 
               <div className="mt-3.5 pt-3 border-t border-border">

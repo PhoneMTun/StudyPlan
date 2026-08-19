@@ -1,14 +1,14 @@
 [
-  { "id": "j8-01", "q": "Have you used Java 8? What features are you familiar with?", "priority": true },
-  { "id": "j8-02", "q": "What is the lambda expression?", "priority": true },
-  { "id": "j8-03", "q": "What is the functional Interface?", "priority": true, "sub": ["Follow Up: Is @FunctionalInterface annotation required?"] },
-  { "id": "j8-04", "q": "How do lambda expressions and functional interfaces work together? Provide your own example, implementing a functional interface using lambda expression" },
-  { "id": "j8-05", "q": "Comparator vs Comparable", "priority": true },
-  { "id": "j8-06", "q": "What is stream API in Java 8?", "priority": true },
-  { "id": "j8-07", "q": "What is terminal operation and what is intermediate operation? Name some operations that you used.", "priority": true },
-  { "id": "j8-08", "q": "Differences between stream and collection." },
-  { "id": "j8-09", "q": "Is stream API sequential or parallel? How do we do parallel streams?" },
-  { "id": "j8-10", "q": "What is flatMap?" },
-  { "id": "j8-11", "q": "What is the default method and what is the static method?" },
-  { "id": "j8-12", "q": "What is Optional in Java 8?" }
+  {"id":"j8-01","q":"Have you used Java 8? What features are you familiar with?","priority":true,"keywords":["lambda","stream","Optional","default method"],"tags":["lambda","stream","Optional","default method"]},
+  {"id":"j8-02","q":"What is the lambda expression?","priority":true,"keywords":["arrow","() ->","functional"],"tags":["arrow","() ->","functional"]},
+  {"id":"j8-03","q":"What is the functional Interface?","priority":true,"sub":["Follow Up: Is @FunctionalInterface annotation required?"],"keywords":["SAM","@FunctionalInterface","one method"],"tags":["SAM","@FunctionalInterface","one method"]},
+  {"id":"j8-04","q":"How do lambda expressions and functional interfaces work together? Provide your own example, implementing a functional interface using lambda expression","keywords":["lambda","SAM","Predicate"],"tags":["lambda","SAM","Predicate"]},
+  {"id":"j8-05","q":"Comparator vs Comparable","priority":true,"keywords":["compareTo","Comparator","sort"],"tags":["compareTo","Comparator","sort"]},
+  {"id":"j8-06","q":"What is stream API in Java 8?","priority":true,"keywords":["map","filter","collect","pipeline"],"tags":["map","filter","collect","pipeline"]},
+  {"id":"j8-07","q":"What is terminal operation and what is intermediate operation? Name some operations that you used.","priority":true,"keywords":["lazy","forEach","collect","map"],"tags":["lazy","forEach","collect","map"]},
+  {"id":"j8-08","q":"Differences between stream and collection.","keywords":["in-memory","pipeline","one-pass"],"tags":["in-memory","pipeline","one-pass"]},
+  {"id":"j8-09","q":"Is stream API sequential or parallel? How do we do parallel streams?","keywords":["parallelStream","ForkJoinPool"],"tags":["parallelStream","ForkJoinPool"]},
+  {"id":"j8-10","q":"What is flatMap?","keywords":["flatten","map","nested"],"tags":["flatten","map","nested"]},
+  {"id":"j8-11","q":"What is the default method and what is the static method?","keywords":["interface","diamond","Java 8"],"tags":["interface","diamond","Java 8"]},
+  {"id":"j8-12","q":"What is Optional in Java 8?","keywords":["NPE","orElse","ofNullable"],"tags":["NPE","orElse","ofNullable"]}
 ]

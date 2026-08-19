@@ -1,10 +1,10 @@
 [
-  { "id": "dep-01", "q": "Have you worked on deployment? If yes, did you deploy it to the cloud? If you used AWS ECS, can you tell me how it's deployed? (Spring Boot -> GitHub -> Jenkins -> DockerHub -> AWS ECR -> AWS ECS/EKS) If not, do you know how the CI/CD pipeline works in your company?", "priority": true },
-  { "id": "dep-02", "q": "Can you tell me how the CI/CD pipeline works in your company? What will trigger the pipeline?", "priority": true },
-  { "id": "dep-03", "q": "When the QA team reports that there's a bug in the production environment, what are the steps you take to fix the bug?", "priority": true },
-  { "id": "dep-04", "q": "How do you monitor your application in the production environment?", "priority": true },
-  { "id": "dep-05", "q": "What is your team size? What's the composition of your team?", "priority": true },
-  { "id": "dep-06", "q": "How many developers are needed for a pull request to be approved?" },
-  { "id": "dep-07", "q": "Have you ever worked as an on-call support?" },
-  { "id": "dep-08", "q": "The 5 most popular deployment strategies (Big Bang, Blue-Green, Canary, Rolling, A/B Testing)", "priority": true }
+  {"id":"dep-01","q":"Have you worked on deployment? If yes, did you deploy it to the cloud? If you used AWS ECS, can you tell me how it's deployed? (Spring Boot -> GitHub -> Jenkins -> DockerHub -> AWS ECR -> AWS ECS/EKS) If not, do you know how the CI/CD pipeline works in your company?","priority":true,"keywords":["Jenkins","Docker","ECR","ECS","EKS"],"tags":["Jenkins","Docker","ECR","ECS","EKS"]},
+  {"id":"dep-02","q":"Can you tell me how the CI/CD pipeline works in your company? What will trigger the pipeline?","priority":true,"keywords":["GitHub","webhook","build","deploy"],"tags":["GitHub","webhook","build","deploy"]},
+  {"id":"dep-03","q":"When the QA team reports that there's a bug in the production environment, what are the steps you take to fix the bug?","priority":true,"keywords":["hotfix","rollback","logs","reproduce"],"tags":["hotfix","rollback","logs","reproduce"]},
+  {"id":"dep-04","q":"How do you monitor your application in the production environment?","priority":true,"keywords":["CloudWatch","Actuator","alerts"],"tags":["CloudWatch","Actuator","alerts"]},
+  {"id":"dep-05","q":"What is your team size? What's the composition of your team?","priority":true,"keywords":["scrum","QA","DevOps","size"],"tags":["scrum","QA","DevOps","size"]},
+  {"id":"dep-06","q":"How many developers are needed for a pull request to be approved?","keywords":["PR","code review","approvers"],"tags":["PR","code review","approvers"]},
+  {"id":"dep-07","q":"Have you ever worked as an on-call support?","keywords":["PagerDuty","rotation","incident"],"tags":["PagerDuty","rotation","incident"]},
+  {"id":"dep-08","q":"The 5 most popular deployment strategies (Big Bang, Blue-Green, Canary, Rolling, A/B Testing)","priority":true,"keywords":["blue-green","canary","rolling","A/B"],"tags":["blue-green","canary","rolling","A/B"]}
 ]

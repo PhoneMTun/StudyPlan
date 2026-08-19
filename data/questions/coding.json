@@ -11,11 +11,39 @@
       "Test the five endpoints using Postman and show they work.",
       "Make sure you have all the necessary annotations.",
       "Make sure your code follows best practices (naming conventions, endpoint design, returns a ResponseEntity<T>)"
+    ],
+    "keywords": [
+      "JPA",
+      "DTO",
+      "pagination",
+      "404",
+      "H2",
+      "validation"
+    ],
+    "tags": [
+      "JPA",
+      "DTO",
+      "pagination",
+      "404",
+      "H2",
+      "validation"
     ]
   },
   {
     "id": "code-02",
     "q": "React: Fetch the first 3 names and email IDs from the endpoint https://jsonplaceholder.typicode.com/comments and display it on the screen",
-    "priority": true
+    "priority": true,
+    "keywords": [
+      "fetch",
+      "useEffect",
+      "JSONPlaceholder",
+      "map"
+    ],
+    "tags": [
+      "fetch",
+      "useEffect",
+      "JSONPlaceholder",
+      "map"
+    ]
   }
 ]

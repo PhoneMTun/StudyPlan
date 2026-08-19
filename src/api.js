@@ -27,4 +27,5 @@ export const api = {
   clearAnswerHistory: (sectionId, questionId) => fetch(`/api/answers/${sectionId}/${questionId}/history`, { method: 'DELETE' }).then(json),
   saveProgress: (progress) => fetch('/api/progress', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(progress) }).then(json),
   saveNote: (questionId, note) => fetch(`/api/notes/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) }).then(json),
+  saveTags: (sectionId, questionId, tags) => fetch(`/api/tags/${sectionId}/${questionId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags }) }).then(json),
 };

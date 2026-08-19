@@ -3,7 +3,7 @@ import { useBundle } from '../hooks/useBundle';
 import { useTheme } from '../hooks/useTheme';
 import { useToast } from './Toast';
 
-export default function Sidebar({ activeSection, onSelectSection, search, onSearchChange }) {
+export default function Sidebar({ activeSection, onSelectSection, search, searchMode = 'question', onSearchChange }) {
   const { sections, progress } = useBundle();
   const { toggleTheme } = useTheme();
   const toast = useToast();
@@ -77,11 +77,18 @@ export default function Sidebar({ activeSection, onSelectSection, search, onSear
 
       <input
         type="search"
-        placeholder="Search all sections…"
+        data-search-input="true"
+        placeholder={searchMode === 'tag' ? 'Search tags — JDBC, 事务…' : 'Search questions — titles, ids…'}
         value={search}
         onChange={(e) => onSearchChange(e.target.value)}
-        className="w-full py-2 px-2.5 border border-border rounded-lg bg-bg text-text text-[13px] focus:outline-2 focus:outline-accent-soft focus:border-accent"
+        aria-keyshortcuts="/ \\"
+        className={`w-full py-2 px-2.5 border rounded-lg bg-bg text-text text-[13px] focus:outline-2 focus:outline-accent-soft focus:border-accent ${
+          searchMode === 'tag' ? 'border-accent' : 'border-border'
+        }`}
       />
+      <p className="m-0 -mt-2 text-[11px] text-text-faint">
+        <kbd className="font-mono">/</kbd> questions · <kbd className="font-mono">\</kbd> tags · <kbd className="font-mono">↑↓</kbd> · <kbd className="font-mono">Enter</kbd> · <kbd className="font-mono">Esc</kbd>
+      </p>
 
       <nav className="flex-1 overflow-y-auto flex flex-col gap-0.5 -mx-1 px-1 max-md:max-h-[220px]">
         {groups.map((item, i) =>

@@ -8,6 +8,7 @@ import FilterChips from './components/FilterChips';
 import QuestionList from './components/QuestionList';
 import AuthModal from './components/AuthModal';
 import PrintDialog from './components/PrintDialog';
+import { focusSearchInput, isEditableTarget } from './lib/keyboard';
 
 function AppInner() {
   const { user, checkSession, cancelPending } = useAuth();
@@ -15,6 +16,8 @@ function AppInner() {
   const [activeSection, setActiveSection] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [searchMode, setSearchMode] = useState('question');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [openSet, setOpenSet] = useState(new Set());
   const [showAuth, setShowAuth] = useState(false);
   const [authPrompt, setAuthPrompt] = useState('');
@@ -78,6 +81,40 @@ function AppInner() {
       }
     });
   }, [sections]);
+
+  useEffect(() => {
+    if (!search.trim()) {
+      setDebouncedSearch('');
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(search), 200);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (showAuth || showPrint) return;
+      const inSearch = Boolean(e.target?.closest?.('[data-search-input]'));
+      if ((e.key === '/' || e.key === '\\') && (!isEditableTarget(e.target) || inSearch)) {
+        e.preventDefault();
+        setSearchMode(e.key === '/' ? 'question' : 'tag');
+        focusSearchInput();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (search) {
+          e.preventDefault();
+          setSearch('');
+          if (inSearch) e.target.blur();
+        } else if (inSearch) {
+          e.target.blur();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [search, showAuth, showPrint]);
 
   const handleSelectSection = useCallback((id) => {
     setActiveSection(id);
@@ -155,12 +192,23 @@ function AppInner() {
           activeSection={activeSection}
           onSelectSection={handleSelectSection}
           search={search}
+          searchMode={searchMode}
           onSearchChange={setSearch}
         />
         <main className="min-w-0 px-7 pb-20 max-md:px-4">
           <Topbar
-            title={section?.title || ''}
-            blurb={section?.blurb || ''}
+            title={
+              debouncedSearch.trim()
+                ? (searchMode === 'tag' ? 'Tag search' : 'Search results')
+                : (section?.title || '')
+            }
+            blurb={
+              debouncedSearch.trim()
+                ? searchMode === 'tag'
+                  ? 'Matching tags across all sections. Press / to search questions instead.'
+                  : 'Matches across all sections. Press \\ to search tags instead.'
+                : (section?.blurb || '')
+            }
             onExpandAll={handleExpandAll}
             onCollapseAll={handleCollapseAll}
             onPrint={() => setShowPrint(true)}
@@ -169,9 +217,11 @@ function AppInner() {
           <div className="mb-2 md:hidden">
             <input
               type="search"
-              placeholder="Search all sections…"
+              data-search-input="true"
+              placeholder={searchMode === 'tag' ? 'Search tags — JDBC, 事务…' : 'Search questions — titles, ids…'}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-keyshortcuts="/ \\"
               className="w-full max-w-sm py-2 px-2.5 border border-border rounded-lg bg-bg text-text text-[13px] focus:outline-2 focus:outline-accent-soft focus:border-accent"
             />
           </div>
@@ -179,11 +229,13 @@ function AppInner() {
           <QuestionList
             activeSection={activeSection}
             filter={filter}
-            search={search}
+            search={debouncedSearch}
+            searchMode={searchMode}
             openSet={openSet}
             onToggle={handleToggle}
             onRequestAuth={handleRequestAuth}
             onNavigateToQuestion={handleNavigateToQuestion}
+            onClearSearch={() => setSearch('')}
           />
         </main>
       </div>

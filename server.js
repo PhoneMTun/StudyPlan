@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import bcrypt from 'bcrypt';
+import { sanitizeTags } from './src/lib/tags.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -89,6 +90,15 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_answer_history_lookup
     ON answer_history(user_id, section_id, question_id, saved_at DESC);
+
+  CREATE TABLE IF NOT EXISTS question_tags (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    section_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, section_id, question_id)
+  );
 `);
 
 const HISTORY_KEEP = 50;
@@ -131,6 +141,11 @@ const stmts = {
     VALUES (?, ?, ?, datetime('now'))
     ON CONFLICT(user_id, question_id) DO UPDATE SET content = excluded.content, updated_at = datetime('now')`),
   getUserNotes: db.prepare('SELECT question_id, content FROM notes WHERE user_id = ?'),
+
+  upsertTags: db.prepare(`INSERT INTO question_tags (user_id, section_id, question_id, tags, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id, section_id, question_id) DO UPDATE SET tags = excluded.tags, updated_at = datetime('now')`),
+  getUserTags: db.prepare('SELECT section_id, question_id, tags FROM question_tags WHERE user_id = ?'),
 };
 
 // Clean expired sessions on startup
@@ -254,6 +269,7 @@ async function buildBundle(userId) {
   const sections = await readJson(path.join(DATA_DIR, 'sections.json'), []);
 
   const answerMap = new Map();
+  const tagMap = new Map();
   const progress = {};
   const notes = {};
 
@@ -266,6 +282,13 @@ async function buildBundle(userId) {
     }
     for (const row of stmts.getUserNotes.all(userId)) {
       notes[row.question_id] = row.content;
+    }
+    for (const row of stmts.getUserTags.all(userId)) {
+      try {
+        tagMap.set(`${row.section_id}/${row.question_id}`, sanitizeTags(JSON.parse(row.tags)));
+      } catch {
+        // ignore malformed overlay
+      }
     }
   }
 
@@ -281,7 +304,8 @@ async function buildBundle(userId) {
       } else if (typeof answer === 'string' && answer.includes('[(("')) {
         answer = answer.replace(/\[\(\("/g, '[("').replace(/"\)\)\]/g, '")]');
       }
-      withAnswers.push({ ...q, answer });
+      const tags = tagMap.get(key) ?? sanitizeTags(q.tags || q.keywords || []);
+      withAnswers.push({ ...q, answer, tags });
     }
     loaded.push({ ...section, questions: withAnswers });
   }
@@ -435,6 +459,17 @@ const server = http.createServer(async (req, res) => {
       }
       stmts.upsertNote.run(user.id, questionId, note);
       return json(res, 200, { saved: true, savedAt: new Date().toISOString() });
+    }
+
+    if (req.method === 'PUT' && segments[1] === 'tags' && segments.length === 4) {
+      const [, , sectionId, questionId] = segments;
+      if (!SLUG.test(sectionId) || !SLUG.test(questionId)) {
+        return json(res, 400, { error: 'Invalid section or question id' });
+      }
+      const payload = JSON.parse(await readBody(req));
+      const tags = sanitizeTags(payload?.tags);
+      stmts.upsertTags.run(user.id, sectionId, questionId, JSON.stringify(tags));
+      return json(res, 200, { saved: true, tags, savedAt: new Date().toISOString() });
     }
 
     if (req.method === 'PUT' && segments[1] === 'progress' && segments.length === 2) {
