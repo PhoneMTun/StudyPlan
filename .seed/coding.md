@@ -119,12 +119,12 @@ The point I would make explicitly: each layer talks only to the one below it. Th
 
 ```mermaid
 flowchart LR
-  Client["Postman / Angular"] -->|"JSON over HTTP"| C["@RestController<br/>EmployeeController"]
-  C -->|"DTO"| S["@Service<br/>EmployeeServiceImpl"]
-  S -->|"Entity"| R["@Repository<br/>EmployeeRepository"]
-  R -->|"JPA / Hibernate"| DB[(("H2 / MySQL"))]
+  Client["Postman / Angular"] -->|"JSON over HTTP"| C["RestController<br/>EmployeeController"]
+  C -->|"DTO"| S["Service<br/>EmployeeServiceImpl"]
+  S -->|"Entity"| R["Repository<br/>EmployeeRepository"]
+  R -->|"JPA / Hibernate"| DB[("H2 / MySQL")]
   S -->|"maps entity to DTO"| C
-  C -->|"ResponseEntity&lt;T&gt;"| Client
+  C -->|"ResponseEntity"| Client
 ```
 
 ## 3. The entity

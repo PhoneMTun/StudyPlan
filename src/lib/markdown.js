@@ -6,16 +6,10 @@ let diagramSeq = 0;
 
 async function getMermaid() {
   if (!mermaidReady) {
-    mermaidReady = import('mermaid').then(({ default: mermaid }) => {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
-        flowchart: { htmlLabels: true, curve: 'basis' },
-        sequence: { useMaxWidth: true },
-      });
-      return mermaid;
-    });
+    // Import our wrapper (not the mermaid package entry). Vite then emits a
+    // real hashed chunk; `import('mermaid')` was requesting mermaid.core-*.js
+    // on Vercel and that file 404'd.
+    mermaidReady = import('./mermaidEngine.js').then((mod) => mod.createMermaid());
   }
   return mermaidReady;
 }
