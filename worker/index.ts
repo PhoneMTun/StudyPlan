@@ -164,6 +164,11 @@ async function readPayload(request: Request) {
   return request.json();
 }
 
+function healBrokenMermaid(content: string) {
+  if (!content.includes('[(("')) return content;
+  return content.replace(/\[\(\("/g, '[("').replace(/"\)\)\]/g, '")]');
+}
+
 async function buildBundle(db: D1Database, userId: string | null) {
   const sections = structuredClone(seedBundle.sections);
   const progress: Record<string, { status: string; starred: boolean }> = {};
@@ -186,7 +191,7 @@ async function buildBundle(db: D1Database, userId: string | null) {
   for (const section of sections) {
     for (const question of section.questions) {
       const answer = answers.get(`${section.id}/${question.id}`);
-      if (answer !== undefined) question.answer = answer;
+      if (answer !== undefined) question.answer = healBrokenMermaid(answer);
     }
   }
   for (const row of progressResult.results as Array<{ question_id: string; status: string; starred: number }>) {

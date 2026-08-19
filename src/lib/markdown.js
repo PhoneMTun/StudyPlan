@@ -33,6 +33,15 @@ export function renderMarkdown(source) {
   return marked.parse(source || '');
 }
 
+/** Mermaid cylinder is `id[("label")]`. `id[(("label"))]` is a parse error (PS). */
+export function sanitizeMermaid(source) {
+  return String(source || '')
+    .replace(/\[\(\("/g, '[("')
+    .replace(/"\)\)\]/g, '")]')
+    .replace(/ResponseEntity&lt;[^&]+&gt;/g, 'ResponseEntity')
+    .replace(/ResponseEntity<[^>]+>/g, 'ResponseEntity');
+}
+
 export async function renderDiagrams(container) {
   const targets = [...container.querySelectorAll('.diagram[data-mermaid]')];
   if (targets.length === 0) return;
@@ -47,7 +56,7 @@ export async function renderDiagrams(container) {
   }
   await Promise.all(
     targets.map(async (node) => {
-      const source = node.dataset.mermaid;
+      const source = sanitizeMermaid(node.dataset.mermaid);
       try {
         const { svg } = await mermaid.render(`diagram-${++diagramSeq}`, source);
         node.innerHTML = svg;

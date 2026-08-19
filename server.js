@@ -278,6 +278,8 @@ async function buildBundle(userId) {
       let answer = answerMap.get(key);
       if (answer === undefined) {
         answer = await readSeedAnswer(section.id, q.id);
+      } else if (typeof answer === 'string' && answer.includes('[(("')) {
+        answer = answer.replace(/\[\(\("/g, '[("').replace(/"\)\)\]/g, '")]');
       }
       withAnswers.push({ ...q, answer });
     }
