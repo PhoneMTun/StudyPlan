@@ -38,6 +38,9 @@ export default function PrintDialog({ visible, onClose }) {
 
     for (const { section, questions } of groups) {
       html += `<section class="print-section"><h2 class="print-section-title">${escapeText(section.title)}</h2>`;
+      if (!questionsOnly && section.intro?.trim()) {
+        html += `<div class="answer print-intro">${renderMarkdown(section.intro)}</div>`;
+      }
       let group = null;
       questions.forEach((q, i) => {
         if (q.group && q.group !== group) { group = q.group; html += `<h3 class="print-group">${escapeText(group)}</h3>`; }

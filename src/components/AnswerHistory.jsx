@@ -4,16 +4,23 @@ import { api } from '../api';
 function formatWhen(iso) {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return 'Just now';
+  const date = parsed.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
   const delta = Date.now() - parsed.getTime();
   const minute = 60 * 1000;
   const hour = 60 * minute;
   const day = 24 * hour;
-  if (delta < minute) return 'Just now';
-  if (delta < hour) return `${Math.floor(delta / minute)} min ago`;
-  if (delta < day) return `${Math.floor(delta / hour)} hr ago`;
-  return parsed.toLocaleString(undefined, {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-  });
+  let relative = '';
+  if (delta < minute) relative = 'Just now';
+  else if (delta < hour) relative = `${Math.floor(delta / minute)} min ago`;
+  else if (delta < day) relative = `${Math.floor(delta / hour)} hr ago`;
+  else if (delta < 7 * day) relative = `${Math.floor(delta / day)} day${delta < 2 * day ? '' : 's'} ago`;
+  return relative ? `${date} · ${relative}` : date;
 }
 
 export default function AnswerHistory({ sectionId, questionId, revision = 0, onRestore }) {

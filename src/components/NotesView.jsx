@@ -1,22 +1,17 @@
-import { useEffect, useRef } from 'react';
-import { renderMarkdown, renderDiagrams } from '../lib/markdown';
+import { memo, useMemo, useRef } from 'react';
+import { renderMarkdown } from '../lib/markdown';
+import { useDiagramHtml } from '../hooks/useDiagramHtml';
 
-export default function NotesView({ content, placeholder }) {
+function NotesView({ content, placeholder }) {
   const ref = useRef(null);
-
-  useEffect(() => {
-    if (ref.current) renderDiagrams(ref.current);
-  }, [content]);
+  const html = useMemo(() => (content?.trim() ? renderMarkdown(content) : ''), [content]);
+  useDiagramHtml(ref, html);
 
   if (!content?.trim()) {
     return <p className="text-text-faint italic text-[13px] m-0">{placeholder}</p>;
   }
 
-  return (
-    <div
-      ref={ref}
-      className="answer text-[13px]"
-      dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
-    />
-  );
+  return <div ref={ref} className="answer text-[13px]" />;
 }
+
+export default memo(NotesView);

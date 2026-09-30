@@ -15,11 +15,12 @@ const STATUSES = [
   ['confident', 'Confident'],
 ];
 
-export default function QuestionCard({ section, question, index, isOpen, isActive, onToggle, onRequestAuth }) {
+export default function QuestionCard({ section, question, index, isOpen, isActive, onToggle, onAdvance, onRequestAuth }) {
   const { progress, notes, updateProgress, updateAnswer, updateNote, updateTags } = useBundle();
   const { user, requireAuth } = useAuth();
   const [editing, setEditing] = useState(false);
   const [editingNotes, setEditingNotes] = useState(false);
+  const [editingTags, setEditingTags] = useState(false);
 
   const p = progress[question.id] || { status: 'not-started', starred: false };
   const statusLabel = STATUSES.find(([v]) => v === p.status)?.[1] || 'Not started';
@@ -38,13 +39,19 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
   };
 
   const handleStatusChange = (e) => {
+    e.stopPropagation();
     const val = e.target.value;
-    gate(() => updateProgress(question.id, { status: val }), 'Please log in to update progress.');
+    gate(() => {
+      updateProgress(question.id, { status: val });
+      if (val === 'confident' && isOpen) onAdvance?.();
+    }, 'Please log in to update progress.');
   };
 
   const handleEdit = () => gate(() => setEditing(true), 'Please log in to edit answers.');
 
   const handleEditNotes = () => gate(() => setEditingNotes(true), 'Please log in to save notes.');
+
+  const handleEditTags = () => gate(() => setEditingTags(true), 'Please log in to edit tags.');
 
   const handleSaveNote = useCallback((qid, content) => {
     updateNote(qid, content);
@@ -53,6 +60,10 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
   const handleSave = useCallback(async (sid, qid, answer) => {
     await updateAnswer(sid, qid, answer);
   }, [updateAnswer]);
+
+  const handleHighlight = useCallback((next) => {
+    gate(() => updateAnswer(section.id, question.id, next), 'Please log in to highlight answers.');
+  }, [gate, updateAnswer, section.id, question.id]);
 
   const handleTagsChange = useCallback((tags) => {
     gate(() => updateTags(section.id, question.id, tags), 'Please log in to edit tags.');
@@ -65,7 +76,7 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
   return (
     <article
       data-question-key={`${section.id}/${question.id}`}
-      className={`bg-panel border rounded-[10px] shadow-sm overflow-visible ${
+      className={`bg-panel border rounded-[10px] shadow-sm overflow-visible [overflow-anchor:none] scroll-mt-28 ${
         isActive ? 'border-accent ring-1 ring-accent' : isOpen ? 'border-border-strong' : 'border-border'
       }`}
     >
@@ -112,7 +123,7 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
       {isOpen && (
         <div className="px-[15px] pb-4 pl-[59px] max-md:pl-[15px]">
           {question.sub?.length > 0 && (
-            <ul className="m-0 mb-3.5 pl-[18px] text-text-dim text-[13.5px]">
+            <ul className="m-0 mb-3.5 pl-[18px] list-disc list-outside text-text-dim text-[13.5px]">
               {question.sub.map((s, i) => <li key={i} className="mb-0.5">{s}</li>)}
             </ul>
           )}
@@ -127,12 +138,16 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
             />
           ) : (
             <>
-              <AnswerView answer={question.answer} />
+              <AnswerView
+                answer={question.answer}
+                onHighlight={user ? handleHighlight : undefined}
+              />
               <div className="mt-3.5 pt-3 border-t border-border">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <select
                     value={p.status}
                     onChange={handleStatusChange}
+                    onClick={(e) => e.stopPropagation()}
                     className="text-xs py-1.5 px-2 rounded-[7px] border border-border bg-panel text-text-dim cursor-pointer"
                   >
                     {STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -165,6 +180,22 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
                   <span className="text-[11px] uppercase tracking-wider text-text-faint font-bold">
                     Tags
                   </span>
+                  {!editingTags && (
+                    <button
+                      onClick={handleEditTags}
+                      className="text-xs py-1 px-2 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
+                    >
+                      {tags.length ? 'Edit tags' : 'Add tags'}
+                    </button>
+                  )}
+                  {editingTags && (
+                    <button
+                      onClick={() => setEditingTags(false)}
+                      className="text-xs py-1 px-2 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text hover:border-border-strong"
+                    >
+                      Done
+                    </button>
+                  )}
                 </div>
                 <div
                   onClick={(e) => e.stopPropagation()}
@@ -173,8 +204,7 @@ export default function QuestionCard({ section, question, index, isOpen, isActiv
                   <TagEditor
                     tags={tags}
                     onChange={handleTagsChange}
-                    readOnly={!user}
-                    onRequestAuth={user ? undefined : (reason) => gate(() => {}, reason)}
+                    readOnly={!editingTags}
                   />
                 </div>
               </div>

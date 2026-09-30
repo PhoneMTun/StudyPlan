@@ -1,0 +1,14 @@
+[
+  {"id":"llm-01","group":"Core LLM APIs","q":"What is an LLM, and how do you actually call one from an application?","priority":true,"keywords":["API","chat completions","messages"],"tags":["API","chat completions","messages"]},
+  {"id":"llm-02","group":"Core LLM APIs","q":"What are tokens, and why do they matter for cost, latency, and quality?","priority":true,"keywords":["tokens","context window","cost"],"tags":["tokens","context window","cost"]},
+  {"id":"llm-03","group":"Core LLM APIs","q":"What is a context window? What happens when you exceed it?","keywords":["context window","truncation","RAG"],"tags":["context window","truncation","RAG"]},
+  {"id":"llm-04","group":"Core LLM APIs","q":"System vs user vs assistant messages — how do you structure a prompt?","priority":true,"keywords":["system prompt","messages","roles"],"tags":["system prompt","messages","roles"]},
+  {"id":"llm-05","group":"Core LLM APIs","q":"Temperature and top_p — when would you change them?","keywords":["temperature","top_p","sampling"],"tags":["temperature","top_p","sampling"]},
+  {"id":"llm-06","group":"Core LLM APIs","q":"Streaming vs waiting for the full response — why stream?","keywords":["streaming","TTFT","UX"],"tags":["streaming","TTFT","UX"]},
+  {"id":"llm-07","group":"Structured outputs and tools","q":"What are structured outputs, and why not just ask the model for JSON?","priority":true,"keywords":["JSON schema","structured output","Pydantic"],"tags":["JSON schema","structured output","Pydantic"]},
+  {"id":"llm-08","group":"Structured outputs and tools","q":"What is tool calling / function calling? Walk through a request.","priority":true,"keywords":["tools","function calling","arguments"],"tags":["tools","function calling","arguments"]},
+  {"id":"llm-09","group":"Structured outputs and tools","q":"How do you keep tool calling safe? What can go wrong?","keywords":["allowlist","validation","side effects"],"tags":["allowlist","validation","side effects"]},
+  {"id":"llm-10","group":"Model choice","q":"How do you choose a model — GPT vs Claude vs open source?","keywords":["model selection","latency","cost","quality"],"tags":["model selection","latency","cost","quality"]},
+  {"id":"llm-11","group":"Model choice","q":"Prompting vs RAG vs fine-tuning — when do you use each?","priority":true,"keywords":["prompting","RAG","fine-tuning"],"tags":["prompting","RAG","fine-tuning"]},
+  {"id":"llm-12","group":"Reliability","q":"How do you handle rate limits, timeouts, and retries on LLM APIs?","keywords":["retries","backoff","idempotency"],"tags":["retries","backoff","idempotency"]}
+]

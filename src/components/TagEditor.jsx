@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { sanitizeTags } from '../lib/tags';
 
-export default function TagEditor({ tags = [], onChange, readOnly, onRequestAuth }) {
+export default function TagEditor({ tags = [], onChange, readOnly }) {
   const [draft, setDraft] = useState('');
   const value = sanitizeTags(tags);
 
@@ -33,15 +33,6 @@ export default function TagEditor({ tags = [], onChange, readOnly, onRequestAuth
             {tag}
           </span>
         ))}
-        {onRequestAuth && (
-          <button
-            type="button"
-            onClick={() => onRequestAuth('Please log in to edit tags.')}
-            className="text-[11px] py-1 px-2 rounded-lg border border-border bg-panel text-text-dim cursor-pointer hover:text-text"
-          >
-            Edit tags
-          </button>
-        )}
       </div>
     );
   }

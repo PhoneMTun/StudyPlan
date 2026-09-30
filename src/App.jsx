@@ -142,6 +142,14 @@ function AppInner() {
     });
   }, []);
 
+  const handleAdvance = useCallback((currentKey) => {
+    setOpenSet((prev) => {
+      const next = new Set(prev);
+      next.delete(currentKey);
+      return next;
+    });
+  }, []);
+
   const handleExpandAll = useCallback(() => {
     if (!section) return;
     setOpenSet(new Set(section.questions.map((q) => `${section.id}/${q.id}`)));
@@ -233,6 +241,7 @@ function AppInner() {
             searchMode={searchMode}
             openSet={openSet}
             onToggle={handleToggle}
+            onAdvance={handleAdvance}
             onRequestAuth={handleRequestAuth}
             onNavigateToQuestion={handleNavigateToQuestion}
             onClearSearch={() => setSearch('')}

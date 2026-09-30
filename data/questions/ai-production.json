@@ -1,0 +1,14 @@
+[
+  {"id":"prod-01","group":"Evaluation","q":"How do you evaluate a prompt or a model before you ship it?","priority":true,"keywords":["evals","golden set","LLM-as-judge"],"tags":["evals","golden set","LLM-as-judge"]},
+  {"id":"prod-02","group":"Evaluation","q":"Offline eval vs online eval — what do you measure in production?","keywords":["offline","online","thumbs","task success"],"tags":["offline","online","thumbs","task success"]},
+  {"id":"prod-03","group":"Guardrails","q":"What are guardrails, and where do they sit in an LLM app?","priority":true,"keywords":["guardrails","input","output","policy"],"tags":["guardrails","input","output","policy"]},
+  {"id":"prod-04","group":"Guardrails","q":"What is prompt injection, and how do you defend against it?","priority":true,"keywords":["prompt injection","untrusted content","allowlist"],"tags":["prompt injection","untrusted content","allowlist"]},
+  {"id":"prod-05","group":"Guardrails","q":"How do you handle PII, secrets, and logging in an LLM feature?","keywords":["PII","redaction","no secrets in logs"],"tags":["PII","redaction","no secrets in logs"]},
+  {"id":"prod-06","group":"Observability","q":"How do you observe an LLM application in production?","priority":true,"keywords":["traces","tokens","LangSmith","OpenTelemetry"],"tags":["traces","tokens","LangSmith","OpenTelemetry"]},
+  {"id":"prod-07","group":"Latency","q":"LLM latency — TTFT, streaming, and what you'd optimize first","priority":true,"keywords":["TTFT","streaming","cache"],"tags":["TTFT","streaming","cache"]},
+  {"id":"prod-08","group":"Cost","q":"How do you control LLM cost?","priority":true,"keywords":["tokens","caching","smaller model","routing"],"tags":["tokens","caching","smaller model","routing"]},
+  {"id":"prod-09","group":"Cost","q":"Exact cache vs semantic cache — when would you use each?","keywords":["cache","semantic cache","embeddings"],"tags":["cache","semantic cache","embeddings"]},
+  {"id":"prod-10","group":"Reliability","q":"The model is down or slow. What's your fallback?","keywords":["fallback","queue","degraded mode"],"tags":["fallback","queue","degraded mode"]},
+  {"id":"prod-11","group":"Reliability","q":"Hallucinations in production — how do you detect and contain them?","keywords":["hallucination","grounding","confidence"],"tags":["hallucination","grounding","confidence"]},
+  {"id":"prod-12","group":"Reliability","q":"How would you ship an LLM feature the same way you ship a Spring service?","priority":true,"keywords":["CI","feature flag","canary","rollback"],"tags":["CI","feature flag","canary","rollback"]}
+]

@@ -68,8 +68,37 @@ body {
 .answer h3 { font-size: 14px; margin: 20px 0 8px; letter-spacing: 0.01em; }
 .answer h4 { font-size: 13px; margin: 16px 0 6px; color: var(--color-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
 .answer p { margin: 0 0 11px; }
-.answer ul, .answer ol { margin: 0 0 12px; padding-left: 22px; }
-.answer li { margin-bottom: 4px; }
+.answer ul, .answer ol {
+  margin: 0 0 12px;
+  padding-left: 1.4em;
+  list-style-position: outside;
+}
+.answer ul { list-style-type: disc; }
+.answer ol { list-style-type: decimal; }
+.answer ul ul { list-style-type: circle; }
+.answer ol ol { list-style-type: lower-alpha; }
+.answer li { margin-bottom: 4px; display: list-item; }
+.answer li::marker { color: var(--color-text-dim); }
+.answer-mark {
+  color: inherit;
+  padding: 0.05em 0.18em;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  background: color-mix(in srgb, var(--mark-tint) var(--mark-alpha), transparent);
+}
+.answer-mark-yellow { --mark-tint: var(--color-star); --mark-alpha: 42%; }
+.answer-mark-green { --mark-tint: var(--color-ok); --mark-alpha: 38%; }
+.answer-mark-blue { --mark-tint: var(--color-accent); --mark-alpha: 38%; }
+.answer-mark-pink { --mark-tint: #e85d8e; --mark-alpha: 38%; }
+.answer-mark-orange { --mark-tint: #f97316; --mark-alpha: 40%; }
+.answer-mark-purple { --mark-tint: #8b5cf6; --mark-alpha: 40%; }
+[data-theme="dark"] .answer-mark-yellow { --mark-alpha: 48%; }
+[data-theme="dark"] .answer-mark-green { --mark-alpha: 42%; }
+[data-theme="dark"] .answer-mark-blue { --mark-alpha: 45%; }
+[data-theme="dark"] .answer-mark-pink { --mark-alpha: 45%; }
+[data-theme="dark"] .answer-mark-orange { --mark-alpha: 48%; }
+[data-theme="dark"] .answer-mark-purple { --mark-alpha: 48%; }
 .answer strong { font-weight: 650; }
 .answer blockquote {
   margin: 0 0 12px;
@@ -87,6 +116,11 @@ body {
   border: 1px solid var(--color-border);
   border-radius: 4px;
   padding: 1px 4px;
+  white-space: nowrap;
+}
+.answer-mark code {
+  background: color-mix(in srgb, var(--mark-tint) var(--mark-alpha), var(--color-panel-2));
+  border-color: color-mix(in srgb, var(--mark-tint) 35%, var(--color-border));
 }
 .answer pre {
   margin: 0 0 13px;
@@ -97,7 +131,14 @@ body {
   font-size: 12.5px;
   line-height: 1.62;
 }
-.answer pre code { background: none; border: 0; padding: 0; color: var(--color-code-text); font-size: inherit; }
+.answer pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-code-text);
+  font-size: inherit;
+  white-space: inherit;
+}
 .answer table { border-collapse: collapse; width: 100%; margin: 0 0 14px; font-size: 13.5px; }
 .answer th, .answer td { border: 1px solid var(--color-border); padding: 7px 10px; text-align: left; vertical-align: top; }
 .answer th { background: var(--color-panel-2); font-weight: 650; }

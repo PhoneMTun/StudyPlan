@@ -8,6 +8,12 @@ const sections = JSON.parse(await fs.readFile(path.join(dataDir, 'sections.json'
 
 for (const section of sections) {
   const questions = JSON.parse(await fs.readFile(path.join(dataDir, 'questions', `${section.id}.json`), 'utf8'));
+  try {
+    section.intro = await fs.readFile(path.join(dataDir, 'intros', `${section.id}.md`), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    section.intro = '';
+  }
   section.questions = await Promise.all(questions.map(async (question) => {
     let answer = '';
     try {

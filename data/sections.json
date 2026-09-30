@@ -88,5 +88,47 @@
     "title": "Behavioral & HR",
     "source": "Common interview questions",
     "blurb": "Tell me about yourself, conflict, failure, leadership, and the other soft-skill questions that decide culture-fit rounds."
+  },
+  {
+    "id": "system-design",
+    "title": "System Design",
+    "source": "System Design Interview",
+    "blurb": "How to run the whiteboard round: requirements, estimation, scaling, caching, consistency, resilience, and full walkthroughs of the designs that come up most."
+  },
+  {
+    "id": "ai-intro",
+    "title": "From Java to AI",
+    "source": "AI Engineer Interview",
+    "blurb": "Your transition story from Java/Spring software engineering into AI application work — how you introduce yourself, why you're switching, and how the backend skills transfer."
+  },
+  {
+    "id": "llm-apis",
+    "title": "LLM APIs & Tool Calling",
+    "source": "AI Engineer Interview",
+    "blurb": "Calling models, tokens, prompting, structured outputs, function calling, streaming, and model choice."
+  },
+  {
+    "id": "rag",
+    "title": "RAG & Vector Databases",
+    "source": "AI Engineer Interview",
+    "blurb": "Retrieval-augmented generation, embeddings, chunking, vector search, hybrid retrieval, and keeping the index fresh."
+  },
+  {
+    "id": "agents",
+    "title": "Agents, LangChain & LangGraph",
+    "source": "AI Engineer Interview",
+    "blurb": "Workflows vs agents, LangChain components, LangGraph state machines, tools, memory, and when not to use an agent."
+  },
+  {
+    "id": "python-ai",
+    "title": "Python for AI Engineers",
+    "source": "AI Engineer Interview",
+    "blurb": "Python through a Java engineer's eyes: typing, Pydantic, FastAPI, async, packaging, and testing LLM code."
+  },
+  {
+    "id": "ai-production",
+    "title": "Evals, Guardrails & Production",
+    "source": "AI Engineer Interview",
+    "blurb": "Prompt evaluation, safety, observability, latency, cost control, and running LLM features in production."
   }
 ]

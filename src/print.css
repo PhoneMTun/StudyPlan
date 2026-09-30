@@ -61,13 +61,28 @@
 
   .print-root .answer > :first-child { margin-top: 0; }
   .print-root .answer p { margin: 0 0 6pt; orphans: 3; widows: 3; }
-  .print-root .answer ul, .print-root .answer ol { margin: 0 0 7pt; padding-left: 17pt; }
-  .print-root .answer li { margin-bottom: 2pt; }
+  .print-root .answer ul, .print-root .answer ol { margin: 0 0 7pt; padding-left: 17pt; list-style-position: outside; }
+  .print-root .answer ul { list-style-type: disc; }
+  .print-root .answer ol { list-style-type: decimal; }
+  .print-root .answer li { margin-bottom: 2pt; display: list-item; }
+  .print-root .answer-mark { color: inherit; padding: 0 1pt; }
+  .print-root .answer-mark-yellow { background: #ffe08a; }
+  .print-root .answer-mark-green { background: #b6e8c8; }
+  .print-root .answer-mark-blue { background: #b7d4ff; }
+  .print-root .answer-mark-pink { background: #f7c0d4; }
+  .print-root .answer-mark-orange { background: #ffc48a; }
+  .print-root .answer-mark-purple { background: #d4b8ff; }
+  .print-root .answer-mark-yellow code { background: #ffe7a8; }
+  .print-root .answer-mark-green code { background: #c5eed4; }
+  .print-root .answer-mark-blue code { background: #c5dbff; }
+  .print-root .answer-mark-pink code { background: #f8cdda; }
+  .print-root .answer-mark-orange code { background: #ffd0a8; }
+  .print-root .answer-mark-purple code { background: #ddc8ff; }
   .print-root .answer h3 { font-size: 10.5pt; margin: 9pt 0 4pt; break-after: avoid; }
   .print-root .answer h4 { font-size: 9pt; text-transform: uppercase; letter-spacing: 0.05em; color: #555; margin: 8pt 0 3pt; break-after: avoid; }
   .print-root .answer blockquote { margin: 0 0 7pt; padding: 5pt 9pt; border-left: 2pt solid #444; background: #f4f4f4; break-inside: avoid; }
   .print-root .answer blockquote p:last-child { margin-bottom: 0; }
-  .print-root .answer code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 9pt; background: #f0f0f0; border: 0.5pt solid #ddd; border-radius: 2pt; padding: 0 2pt; }
+  .print-root .answer code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 9pt; background: #f0f0f0; border: 0.5pt solid #ddd; border-radius: 2pt; padding: 0 2pt; white-space: nowrap; }
   .print-root .answer pre { background: #f7f7f7 !important; border: 0.5pt solid #ccc; border-radius: 3pt; padding: 6pt 8pt; margin: 0 0 8pt; font-size: 8.5pt; line-height: 1.45; break-inside: avoid; white-space: pre-wrap; word-break: break-word; }
   .print-root .answer pre code { background: none; border: 0; padding: 0; color: #111 !important; }
   .print-root .tok-comment { color: #6a737d !important; font-style: italic; }
@@ -104,7 +119,9 @@
   }
   .print-root .notes > :first-child { margin-top: 0; }
   .print-root .notes p { margin: 0 0 6pt; orphans: 3; widows: 3; }
-  .print-root .notes ul, .print-root .notes ol { margin: 0 0 7pt; padding-left: 17pt; }
+  .print-root .notes ul, .print-root .notes ol { margin: 0 0 7pt; padding-left: 17pt; list-style-position: outside; }
+  .print-root .notes ul { list-style-type: disc; }
+  .print-root .notes ol { list-style-type: decimal; }
   .print-root .notes li { margin-bottom: 2pt; }
   .print-root .notes h3 { font-size: 10.5pt; margin: 9pt 0 4pt; break-after: avoid; }
   .print-root .notes h4 { font-size: 9pt; text-transform: uppercase; letter-spacing: 0.05em; color: #555; margin: 8pt 0 3pt; break-after: avoid; }

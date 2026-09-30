@@ -7,6 +7,12 @@ export default defineConfig({
   optimizeDeps: {
     include: ['mermaid'],
   },
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': 'http://127.0.0.1:4173',
+    },
+  },
   build: {
     outDir: 'dist-vercel',
     emptyOutDir: true,

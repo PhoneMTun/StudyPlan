@@ -1,0 +1,14 @@
+[
+  {"id":"ag-01","group":"Agents vs workflows","q":"What is an agent vs a workflow? When do you use each?","priority":true,"keywords":["agent","workflow","control"],"tags":["agent","workflow","control"]},
+  {"id":"ag-02","group":"Agents vs workflows","q":"When would you refuse to use an agent?","priority":true,"keywords":["determinism","cost","loops"],"tags":["determinism","cost","loops"]},
+  {"id":"ag-03","group":"LangChain","q":"What is LangChain, and what problem does it actually solve?","priority":true,"keywords":["LangChain","components","LCEL"],"tags":["LangChain","components","LCEL"]},
+  {"id":"ag-04","group":"LangChain","q":"What is a tool in LangChain, and how does the model decide to call it?","keywords":["tools","bind","tool calling"],"tags":["tools","bind","tool calling"]},
+  {"id":"ag-05","group":"LangGraph","q":"What is LangGraph, and why not just chain LangChain runnables?","priority":true,"keywords":["LangGraph","graph","cycles","state"],"tags":["LangGraph","graph","cycles","state"]},
+  {"id":"ag-06","group":"LangGraph","q":"Explain nodes, edges, and state in LangGraph","priority":true,"keywords":["StateGraph","nodes","reducer"],"tags":["StateGraph","nodes","reducer"]},
+  {"id":"ag-07","group":"LangGraph","q":"What is the ReAct pattern?","keywords":["ReAct","reason","act","observe"],"tags":["ReAct","reason","act","observe"]},
+  {"id":"ag-08","group":"LangGraph","q":"How do you add human-in-the-loop in LangGraph?","keywords":["interrupt","approval","HITL"],"tags":["interrupt","approval","HITL"]},
+  {"id":"ag-09","group":"LangGraph","q":"Short-term vs long-term memory in an agent","keywords":["memory","thread","checkpointer"],"tags":["memory","thread","checkpointer"]},
+  {"id":"ag-10","group":"LangGraph","q":"Multi-agent vs a single agent with tools — how do you choose?","keywords":["multi-agent","supervisor","routing"],"tags":["multi-agent","supervisor","routing"]},
+  {"id":"ag-11","group":"Reliability","q":"How do you stop an agent from looping forever?","keywords":["recursion limit","max steps","watchdog"],"tags":["recursion limit","max steps","watchdog"]},
+  {"id":"ag-12","group":"Reliability","q":"How would you debug a LangGraph agent that is doing the wrong thing?","keywords":["LangSmith","trace","state dump"],"tags":["LangSmith","trace","state dump"]}
+]

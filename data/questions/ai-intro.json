@@ -1,0 +1,9 @@
+[
+  {"id":"ai-01","q":"Tell me about yourself — as someone moving from Java into AI engineering","priority":true,"keywords":["introduction","transition","Java","AI engineer"],"tags":["introduction","transition","Java","AI engineer"]},
+  {"id":"ai-02","q":"Why are you switching from Java software engineering to AI engineering?","priority":true,"keywords":["motivation","career change","LLM"],"tags":["motivation","career change","LLM"]},
+  {"id":"ai-03","q":"How does your Spring/Java backend experience transfer to building LLM applications?","priority":true,"keywords":["transferable skills","APIs","production"],"tags":["transferable skills","APIs","production"]},
+  {"id":"ai-04","q":"What does an AI engineer actually do day to day vs a traditional backend engineer?","keywords":["role","LLM apps","not ML research"],"tags":["role","LLM apps","not ML research"]},
+  {"id":"ai-05","q":"Walk me through an AI application you would design end to end","priority":true,"keywords":["architecture","RAG","API","eval"],"tags":["architecture","RAG","API","eval"]},
+  {"id":"ai-06","q":"How are you learning this stack coming from Java?","keywords":["learning plan","Python","projects"],"tags":["learning plan","Python","projects"]},
+  {"id":"ai-07","q":"What would you not claim yet in an AI engineer interview?","keywords":["honesty","gaps","ML research"],"tags":["honesty","gaps","ML research"]}
+]

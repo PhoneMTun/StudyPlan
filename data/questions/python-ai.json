@@ -1,0 +1,12 @@
+[
+  {"id":"py-01","group":"Coming from Java","q":"Coming from Java, what actually changes when you write AI services in Python?","priority":true,"keywords":["Python","Java","ecosystem"],"tags":["Python","Java","ecosystem"]},
+  {"id":"py-02","group":"Coming from Java","q":"Virtual environments vs Maven/Gradle — how do you manage Python deps?","keywords":["venv","uv","poetry","pip"],"tags":["venv","uv","poetry","pip"]},
+  {"id":"py-03","group":"Typing and data","q":"Type hints and Pydantic — how is that like Java DTOs and Bean Validation?","priority":true,"keywords":["Pydantic","type hints","validation"],"tags":["Pydantic","type hints","validation"]},
+  {"id":"py-04","group":"Typing and data","q":"dataclasses vs Pydantic models vs Java records","keywords":["dataclass","Pydantic","record"],"tags":["dataclass","Pydantic","record"]},
+  {"id":"py-05","group":"APIs and async","q":"FastAPI vs Spring Boot — how would you explain FastAPI to a Java interviewer?","priority":true,"keywords":["FastAPI","Spring Boot","OpenAPI"],"tags":["FastAPI","Spring Boot","OpenAPI"]},
+  {"id":"py-06","group":"APIs and async","q":"async/await in Python vs CompletableFuture / reactive Java","keywords":["asyncio","await","event loop"],"tags":["asyncio","await","event loop"]},
+  {"id":"py-07","group":"Language","q":"List/dict comprehensions vs Java Streams — when do you use them?","keywords":["comprehension","streams","readability"],"tags":["comprehension","streams","readability"]},
+  {"id":"py-08","group":"Language","q":"GIL, None, and mutability — pitfalls Java engineers hit in Python","keywords":["GIL","None","mutable default"],"tags":["GIL","None","mutable default"]},
+  {"id":"py-09","group":"Testing and packaging","q":"How do you test LLM application code?","priority":true,"keywords":["pytest","mock LLM","eval"],"tags":["pytest","mock LLM","eval"]},
+  {"id":"py-10","group":"Testing and packaging","q":"How would you package and deploy a Python AI service?","keywords":["Docker","uvicorn","health check"],"tags":["Docker","uvicorn","health check"]}
+]

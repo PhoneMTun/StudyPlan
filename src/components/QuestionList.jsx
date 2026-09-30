@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBundle } from '../hooks/useBundle';
 import { indexQuestion, matchIndexed, matchTags, tokenize, highlightSegments } from '../lib/search';
 import { isEditableTarget } from '../lib/keyboard';
 import QuestionCard from './QuestionCard';
+import IntroPanel from './IntroPanel';
 
 function matchesFilter(q, filter, progress) {
   const p = progress[q.id] || { status: 'not-started', starred: false };
@@ -61,6 +62,7 @@ export default function QuestionList({
   searchMode = 'question',
   openSet,
   onToggle,
+  onAdvance,
   onRequestAuth,
   onNavigateToQuestion,
   onClearSearch,
@@ -127,6 +129,20 @@ export default function QuestionList({
     return section.questions.filter((q) => matchesFilter(q, filter, progress));
   }, [section, filter, progress, isGlobalSearch]);
 
+  const questionsRef = useRef(questions);
+  questionsRef.current = questions;
+  const pendingScrollKey = useRef(null);
+
+  useLayoutEffect(() => {
+    const key = pendingScrollKey.current;
+    if (!key) return;
+    pendingScrollKey.current = null;
+    document.querySelector(`[data-question-key="${key}"]`)?.scrollIntoView({
+      block: 'start',
+      behavior: 'auto',
+    });
+  });
+
   const itemCount = isGlobalSearch ? flatHits.length : questions.length;
 
   useEffect(() => {
@@ -149,15 +165,6 @@ export default function QuestionList({
   }, [itemCount]);
 
   useEffect(() => {
-    if (itemCount === 0) return;
-    if (isGlobalSearch) {
-      scrollCursorIntoView(`[data-search-hit="${cursor}"]`);
-    } else if (section && questions[cursor]) {
-      scrollCursorIntoView(`[data-question-key="${section.id}/${questions[cursor].id}"]`);
-    }
-  }, [cursor, itemCount, isGlobalSearch, section, questions]);
-
-  useEffect(() => {
     const onKeyDown = (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (itemCount === 0) return;
@@ -169,9 +176,20 @@ export default function QuestionList({
       const move = (delta) => {
         e.preventDefault();
         setCursor((prev) => {
-          const next = prev + delta;
-          if (next < 0) return itemCount - 1;
-          if (next >= itemCount) return 0;
+          let next = prev + delta;
+          if (next < 0) next = itemCount - 1;
+          if (next >= itemCount) next = 0;
+          const index = next;
+          requestAnimationFrame(() => {
+            if (isGlobalSearch) {
+              scrollCursorIntoView(`[data-search-hit="${index}"]`);
+              return;
+            }
+            const q = questionsRef.current[index];
+            if (activeSection && q) {
+              scrollCursorIntoView(`[data-question-key="${activeSection}/${q.id}"]`);
+            }
+          });
           return next;
         });
       };
@@ -287,6 +305,7 @@ export default function QuestionList({
         {resultText}
         {questions.length > 0 && <span> · j/k to move · Enter to open</span>}
       </p>
+      <IntroPanel content={section.intro} />
       <div className="flex flex-col gap-2">
         {questions.length === 0 && (
           <p className="text-center text-text-faint py-12 text-sm">Nothing matches that filter.</p>
@@ -308,6 +327,14 @@ export default function QuestionList({
                 isOpen={openSet.has(`${section.id}/${q.id}`)}
                 isActive={i === cursor}
                 onToggle={() => onToggle(`${section.id}/${q.id}`)}
+                onAdvance={() => {
+                  const currentKey = `${section.id}/${q.id}`;
+                  const following = questions[i + 1];
+                  const nextKey = following ? `${section.id}/${following.id}` : currentKey;
+                  onAdvance?.(currentKey);
+                  if (following) setCursor(i + 1);
+                  pendingScrollKey.current = nextKey;
+                }}
                 onRequestAuth={onRequestAuth}
               />
             </div>

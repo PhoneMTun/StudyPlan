@@ -1,0 +1,14 @@
+[
+  {"id":"rag-01","group":"RAG pipeline","q":"What is RAG, and when would you use it instead of stuffing everything into the prompt?","priority":true,"keywords":["RAG","retrieval","grounding"],"tags":["RAG","retrieval","grounding"]},
+  {"id":"rag-02","group":"RAG pipeline","q":"Walk me through a RAG pipeline from user question to answer","priority":true,"keywords":["chunk","embed","retrieve","generate"],"tags":["chunk","embed","retrieve","generate"]},
+  {"id":"rag-03","group":"RAG pipeline","q":"What are embeddings?","priority":true,"keywords":["embeddings","vector","semantic"],"tags":["embeddings","vector","semantic"]},
+  {"id":"rag-04","group":"RAG pipeline","q":"How do you chunk documents? What goes wrong if you chunk badly?","priority":true,"keywords":["chunking","overlap","headers"],"tags":["chunking","overlap","headers"]},
+  {"id":"rag-05","group":"Vector databases","q":"What does a vector database store, and how does search work?","priority":true,"keywords":["vector DB","ANN","similarity"],"tags":["vector DB","ANN","similarity"]},
+  {"id":"rag-06","group":"Vector databases","q":"Cosine vs L2 vs inner product — does it matter?","keywords":["cosine","L2","metric"],"tags":["cosine","L2","metric"]},
+  {"id":"rag-07","group":"Vector databases","q":"What is hybrid search, and why is vector search alone often not enough?","priority":true,"keywords":["hybrid search","BM25","keyword"],"tags":["hybrid search","BM25","keyword"]},
+  {"id":"rag-08","group":"Vector databases","q":"How do metadata filters fit into retrieval?","keywords":["metadata","filter","namespace"],"tags":["metadata","filter","namespace"]},
+  {"id":"rag-09","group":"Quality","q":"What is reranking, and where does it sit in the pipeline?","keywords":["rerank","cross-encoder","top-k"],"tags":["rerank","cross-encoder","top-k"]},
+  {"id":"rag-10","group":"Quality","q":"How do you keep a RAG index fresh when documents change?","keywords":["upsert","versioning","sync"],"tags":["upsert","versioning","sync"]},
+  {"id":"rag-11","group":"Quality","q":"How do you reduce hallucinations and cite sources in a RAG app?","priority":true,"keywords":["citations","grounding","refusal"],"tags":["citations","grounding","refusal"]},
+  {"id":"rag-12","group":"Quality","q":"What are common RAG failure modes you'd debug first?","keywords":["retrieval miss","stale index","wrong k"],"tags":["retrieval miss","stale index","wrong k"]}
+]

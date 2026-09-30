@@ -182,6 +182,15 @@ async function readJson(file, fallback) {
   }
 }
 
+async function readSeedIntro(sectionId) {
+  try {
+    return await fs.readFile(path.join(DATA_DIR, 'intros', `${sectionId}.md`), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+  }
+}
+
 async function readSeedAnswer(sectionId, questionId) {
   try {
     return await fs.readFile(path.join(ANSWERS_DIR, sectionId, `${questionId}.md`), 'utf8');
@@ -307,7 +316,7 @@ async function buildBundle(userId) {
       const tags = tagMap.get(key) ?? sanitizeTags(q.tags || q.keywords || []);
       withAnswers.push({ ...q, answer, tags });
     }
-    loaded.push({ ...section, questions: withAnswers });
+    loaded.push({ ...section, intro: await readSeedIntro(section.id), questions: withAnswers });
   }
 
   return { sections: loaded, progress, notes, generatedAt: new Date().toISOString() };

@@ -6,8 +6,18 @@ export default function NotesEditor({ questionId, initialContent, onSave, onDone
   const [saveState, setSaveState] = useState('');
   const [saveClass, setSaveClass] = useState('');
   const previewRef = useRef(null);
+  const textareaRef = useRef(null);
   const saveTimer = useRef(null);
   const previewTimer = useRef(null);
+
+  const restoreScroll = (y, boxScroll) => {
+    requestAnimationFrame(() => {
+      window.scrollTo(0, y);
+      if (textareaRef.current != null && boxScroll != null) {
+        textareaRef.current.scrollTop = boxScroll;
+      }
+    });
+  };
 
   const updatePreview = useCallback(() => {
     if (previewRef.current) {
@@ -23,6 +33,8 @@ export default function NotesEditor({ questionId, initialContent, onSave, onDone
   }, [value, updatePreview]);
 
   const commit = useCallback((v) => {
+    const y = window.scrollY;
+    const boxScroll = textareaRef.current?.scrollTop;
     setSaveState('Saving…');
     setSaveClass('');
     try {
@@ -32,6 +44,8 @@ export default function NotesEditor({ questionId, initialContent, onSave, onDone
     } catch {
       setSaveState('Save failed');
       setSaveClass('text-[#c0392b]');
+    } finally {
+      restoreScroll(y, boxScroll);
     }
   }, [questionId, onSave]);
 
@@ -52,9 +66,10 @@ export default function NotesEditor({ questionId, initialContent, onSave, onDone
   };
 
   return (
-    <div>
-      <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
+    <div className="[overflow-anchor:none]">
+      <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1 items-start">
         <textarea
+          ref={textareaRef}
           value={value}
           onChange={handleChange}
           onBlur={() => commit(value)}
@@ -66,7 +81,7 @@ export default function NotesEditor({ questionId, initialContent, onSave, onDone
         />
         <div
           ref={previewRef}
-          className="answer p-2.5 border border-dashed border-border rounded-lg overflow-y-auto max-h-[320px] bg-panel max-lg:hidden"
+          className="answer p-2.5 border border-dashed border-border rounded-lg overflow-y-auto min-h-[160px] h-[160px] max-h-[160px] bg-panel max-lg:hidden"
         />
       </div>
       <p className="text-[11.5px] text-text-faint mt-2 mb-0">
